@@ -1,5 +1,7 @@
 # Calculator for Horizon
 
+<img src="icon.png" alt="" width="96">
+
 A calculator in the chat with Minecraft shortcuts, as a native Horizon mod. It brings the feature set of
 [CalcMod](https://modrinth.com/plugin/calcmod) by js802025 (MIT) to [Horizon](https://github.com/horizon-rust/horizon),
 written from scratch in Rust. Client side only: it works on any server, and nothing you calculate is sent to it.
@@ -98,6 +100,7 @@ planner, every command (through a fake game, `src/commands.rs`) and that each an
 `SPEC.md` describes the original modules.
 
 MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used.
+The icon uses the `calculator` glyph of [Lucide](https://lucide.dev) (ISC License).
 
 ## Status
 
