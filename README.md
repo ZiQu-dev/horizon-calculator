@@ -98,3 +98,13 @@ planner, every command (through a fake game, `src/commands.rs`) and that each an
 `SPEC.md` describes the original modules.
 
 MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used.
+
+## Status
+
+0.3.0, pinned to the Horizon Nightly of 2026-11-20 (`0a875da`). Built together with Chat Memory and History by
+launcher 0.2.99. `cargo test`: 212 tests. Tried in game: the commands, crafting plans from the game's own recipes,
+goals and projects, the HUD, the links in chat, the settings and keys, remembered containers (single and double
+chests, ender chest, hopper), and playing as a guest of an unmodded LAN host, in English and Polish.
+Not tried in game: the hovered-item keys' guard while typing in the creative search or an anvil (unit tested only),
+dedicated servers, and the final wording of the Polish `find` lines.
+

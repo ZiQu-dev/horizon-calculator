@@ -9,9 +9,9 @@ and their existing tests keep passing unchanged unless this document says otherw
 Testing: own directory `<scratch>/<module>/` with `t.rs`:
 ```
 #![allow(dead_code)]
-#[path = "/home/mateusz/horizon-calculator/src/types.rs"] mod types;
-#[path = "/home/mateusz/horizon-calculator/src/<dependency>.rs"] mod <dependency>;
-#[path = "/home/mateusz/horizon-calculator/src/<module>.rs"] mod <module>;
+#[path = "<repo>/src/types.rs"] mod types;
+#[path = "<repo>/src/<dependency>.rs"] mod <dependency>;
+#[path = "<repo>/src/<module>.rs"] mod <module>;
 ```
 `rustc --edition 2024 --test t.rs -o t && ./t`. Expected values are worked out by hand.
 

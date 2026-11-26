@@ -158,8 +158,8 @@ set_var: non-finite -> not_finite.
 Create YOUR OWN directory `<scratch>/<module>/` and a file `t.rs` there:
 ```
 #![allow(dead_code)]
-#[path = "/home/mateusz/horizon-calculator/src/types.rs"] mod types;
-#[path = "/home/mateusz/horizon-calculator/src/<module>.rs"] mod <module>;
+#[path = "<repo>/src/types.rs"] mod types;
+#[path = "<repo>/src/<module>.rs"] mod <module>;
 ```
 then `rustc --edition 2024 --test t.rs -o t && ./t`. Put `#[cfg(test)] mod tests` at the bottom of your module file.
 Test expected values you worked out by hand, not values copied from your code. All tests must pass with no warnings.
