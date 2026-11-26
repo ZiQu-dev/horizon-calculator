@@ -57,8 +57,8 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 - **Remembered containers:** what you see in chests, barrels, shulker boxes, hoppers, dispensers and your ender
   chest is kept per world and server, on your computer only. `/calc find` says where it was and how long ago; the
   tracker adds `(64 stored)` to a missing material.
-- **Keys over items:** in an inventory, a key of your choice plans the hovered item, another tracks it (press again
-  for one more). Both start unbound (Options > Controls).
+- **Keys over items:** in an inventory, a key of your choice plans the hovered item, another tracks one more of it than you
+  carry (press again for another). Both start unbound (Options > Controls).
 - In a crafting plan, an underlined missing material opens its own plan on click.
 - English and Polish.
 - An optional key (Options > Controls, unbound by default) that opens the chat with `/calc ` typed.

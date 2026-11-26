@@ -194,6 +194,12 @@ pub fn may_take_key(screen: &str, menu: Option<&str>, key: &str, modifiers: u32)
     }
 }
 
+/// What the track key over an item asks for: one more than is carried already, and one more
+/// again each time. A goal of what the player holds would be reached at once.
+pub fn hovered_amount(tracked: Option<u64>, carried: u64) -> u64 {
+    tracked.unwrap_or(0).max(carried).saturating_add(1)
+}
+
 /// `input<TAB>result` per line, oldest first; the newest [`HISTORY_KEPT`] of the good ones.
 pub fn parse_history(text: &str) -> Vec<(String, f64)> {
     let mut entries: Vec<_> = text
@@ -988,5 +994,14 @@ mod tests {
         assert!(may_take_key("creative", None, "key.keyboard.r", 2));
         assert!(may_take_key("creative", None, "key.keyboard.f6", 0));
         assert!(!may_take_key("chat", None, "key.keyboard.f6", 0));
+    }
+
+    #[test]
+    fn the_track_key_asks_for_one_more_than_the_player_has() {
+        assert_eq!(hovered_amount(None, 0), 1);
+        assert_eq!(hovered_amount(None, 1), 2);
+        assert_eq!(hovered_amount(Some(2), 1), 3);
+        // Picked up more than was asked for in the meantime.
+        assert_eq!(hovered_amount(Some(2), 10), 11);
     }
 }

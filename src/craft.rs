@@ -469,7 +469,8 @@ fn counted(
     stack_size: u32,
 ) -> Line {
     let mut args = vec![Arg::Item(item.to_owned()), Arg::Value(num(count as f64))];
-    if count < u64::from(stack_size.max(2)) {
+    // Unstackable items have no stacks to speak of.
+    if stack_size <= 1 || count < u64::from(stack_size) {
         return Line::new(short, args);
     }
     args.push(Arg::Value(describe(count, stack_size)));
@@ -1269,6 +1270,7 @@ mod tests {
                 ]
             )]
         );
+        assert_eq!(max_lines("milk_bucket", 6, 1)[0].key, "craft_max_few");
         // A stack or more also says how many stacks that is.
         assert_eq!(
             max_lines("sticks", 70, 64)[0].args[2],

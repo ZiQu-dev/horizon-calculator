@@ -780,19 +780,17 @@ impl State {
                     show(host, reply);
                     Ok(())
                 }
-                // Pressing again asks for one more.
+                // One more than the player has; pressing again asks for another.
                 Hover::Track => {
                     let tracked = self.projects.active.iter().find(|g| g.item == item);
-                    let goal = match tracked {
-                        Some(goal) => track::Goal {
-                            amount: goal.amount.saturating_add(1),
-                            ..goal.clone()
-                        },
-                        None => track::Goal {
-                            item: item.clone(),
-                            amount: 1,
-                            depth: 1,
-                        },
+                    let carried = inventory(&*host, true).get(&item).copied();
+                    let goal = track::Goal {
+                        amount: commands::hovered_amount(
+                            tracked.map(|goal| goal.amount),
+                            carried.unwrap_or(0),
+                        ),
+                        depth: tracked.map_or(1, |goal| goal.depth),
+                        item: item.clone(),
                     };
                     self.add_goal(host, goal)
                 }
