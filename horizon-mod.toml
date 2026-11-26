@@ -1,0 +1,15 @@
+id = "calculator"
+name = "Calculator"
+version = "0.2.0"
+description = "A calculator in the chat with Minecraft shortcuts: /calc and =2+2, stacks and shulkers, crafting plans, redstone, portals, farm rates and your own functions."
+authors = ["ZiQu-dev"]
+api = "0.2"
+side = "client"
+# The manifest format requires a value; the mod registers only settings and a key.
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+# Nightly 2026-11-20, the same pin as Chat Memory and History, so both build together.
+horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

@@ -1,0 +1,769 @@
+//! Command lines without the game: splitting them, the "numbers in, lines out" commands and
+//! the decisions around them. The game is behind [`World`], so all of it is tested.
+
+use crate::types::*;
+use crate::{barter, coords, craft, custom, expr, farm, redstone, tools, track, units};
+use std::collections::HashMap;
+
+pub const HISTORY_KEPT: usize = 200;
+
+/// What a command line may start with after `/calc`; each is also registered for completion.
+pub const SUBCOMMANDS: &[&str] = &[
+    "help",
+    "variables",
+    "history",
+    "set",
+    "unset",
+    "custom",
+    "share",
+    "track",
+    "untrack",
+    "itemtostack",
+    "stacktoitem",
+    "itemtosb",
+    "sbtoitem",
+    "storage",
+    "allaystorage",
+    "rates",
+    "random",
+    "nether",
+    "overworld",
+    "dist",
+    "secondstohopperclock",
+    "secondstorepeater",
+    "signaltoitems",
+    "barter",
+    "craft",
+    "craftinv",
+    "count",
+    "fuel",
+    "xp",
+    "beacon",
+    "area",
+    "circle",
+    "sphere",
+    "chunk",
+];
+
+/// The usage line of a command: plain syntax, the same in every language.
+pub fn usage_line(name: &str) -> String {
+    let rest = match name {
+        "set" => "<name> <expression>",
+        "unset" => "<name>",
+        "custom" => {
+            "add <name> <body with [params]> | run <name> <values...> | list | remove <name>"
+        }
+        "itemtostack" | "stacktoitem" | "itemtosb" | "sbtoitem" => "<number> [x16|x1]",
+        "storage" => "<items per hour> | <hopper speed> <items per hour>",
+        "allaystorage" => "<items per hour>",
+        "rates" => "<items> <seconds>",
+        "random" => "<max> | <min> <max>",
+        "nether" | "overworld" => "[x z] | [x y z]",
+        "dist" => "[3d] x y z [x y z]  (2D: x z [x z])",
+        "secondstohopperclock" | "secondstorepeater" => "<seconds>",
+        "signaltoitems" => "<container> <signal>",
+        "barter" => "togold <amount> <item> | toitem <gold> <item>",
+        "craft" => "<item> [amount] | <item> <depth> <amount>",
+        "craftinv" => "<item> [depth]",
+        "track" => "<item> [amount] | <item> <depth> <amount>",
+        "count" => "<item>",
+        "fuel" => "<items to smelt> [fuel item]",
+        "xp" => "<level> | <from level> <to level>",
+        "beacon" => "<layers 1-4> [beacons]",
+        "area" => "x y z [x y z]",
+        "circle" | "sphere" => "<radius>",
+        "chunk" => "[x z]",
+        _ => "",
+    };
+    format!("/calc {name} {rest}")
+}
+
+pub fn usage(name: &str) -> CalcError {
+    CalcError::with("usage", usage_line(name))
+}
+
+/// What the commands ask the game.
+pub trait World {
+    fn eval(&self, input: &str, stack_size: u32) -> Result<f64, CalcError>;
+    /// The player's feet, `None` outside a world.
+    fn position(&self) -> Option<[f64; 3]>;
+    /// The player's level and the progress into it.
+    fn experience(&self) -> Option<(u32, f32)>;
+    /// Items by id; `packed` also counts what shulker boxes and bundles hold.
+    fn inventory(&self, packed: bool) -> HashMap<String, u64>;
+    fn recipe_book(&self) -> craft::Book;
+    fn stack_size(&self, item: &str) -> u32;
+    fn is_item(&self, item: &str) -> bool;
+    /// A fuel's burn time in ticks.
+    fn burn_time(&self, item: &str) -> Option<u32>;
+    fn seed(&self) -> u64;
+}
+
+/// The words of a command line; spaces inside parentheses don't split.
+pub fn words(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, None);
+    for (i, c) in line.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if c.is_whitespace() && depth <= 0 {
+            if let Some(from) = start.take() {
+                out.push(&line[from..i]);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(from) = start {
+        out.push(&line[from..]);
+    }
+    out
+}
+
+/// `text` without its first `n` words; `parts` must be [`words`] of `text`.
+pub fn after<'a>(text: &'a str, parts: &[&'a str], n: usize) -> &'a str {
+    match parts.get(n) {
+        Some(word) => &text[word.as_ptr() as usize - text.as_ptr() as usize..],
+        None => "",
+    }
+}
+
+/// `piston`, `Piston` or `minecraft:piston` as a full id.
+pub fn item_id(word: &str) -> String {
+    let word = word.to_ascii_lowercase();
+    if word.contains(':') {
+        word
+    } else {
+        format!("minecraft:{word}")
+    }
+}
+
+/// A result as the clipboard gets it: no thousands separators, so it pastes into an
+/// expression or a command.
+pub fn plain(value: f64) -> String {
+    let text = num(value);
+    if text.contains('e') {
+        text
+    } else {
+        text.replace(',', "")
+    }
+}
+
+/// The calculation in a chat message such as `=2*64`, if it is one to keep from the server.
+/// `ok` says whether an input evaluates. Text that is none (`=)`, `=D`, `=-)`, a sentence
+/// such as `=3 days left`) is sent as typed.
+pub fn chat_calculation<'a>(message: &'a str, ok: &dyn Fn(&str) -> bool) -> Option<&'a str> {
+    let input = message.strip_prefix('=')?.trim();
+    if ok(input) {
+        return Some(input);
+    }
+    // A broken calculation starts with a number: show its error instead of sending it.
+    let numeric = input
+        .trim_start_matches(|c: char| "-(√∛∜ ".contains(c))
+        .starts_with(|c: char| c.is_ascii_digit());
+    let sentence = input.contains(' ')
+        && input
+            .split_whitespace()
+            .any(|word| word.chars().count() > 1 && word.chars().all(char::is_alphabetic));
+    (numeric && !sentence).then_some(input)
+}
+
+/// `input<TAB>result` per line, oldest first; the newest [`HISTORY_KEPT`] of the good ones.
+pub fn parse_history(text: &str) -> Vec<(String, f64)> {
+    let mut entries: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let (input, value) = line.rsplit_once('\t')?;
+            Some((input.to_owned(), value.parse().ok()?))
+        })
+        .collect();
+    let extra = entries.len().saturating_sub(HISTORY_KEPT);
+    entries.drain(..extra);
+    entries
+}
+
+/// Refuses a body the evaluator can't read, by calling it with ones. Errors that depend on
+/// the values (a division by zero, a factorial of a fraction) are left for the real call.
+pub fn check_body(store: &custom::Store, name: &str) -> Result<(), CalcError> {
+    let Some(function) = store.functions.get(name) else {
+        return Ok(());
+    };
+    let call = format!("{name}({})", vec!["1"; function.params.len()].join(","));
+    let vars = Vars {
+        player: Some([1.0; 4]),
+        user: store.vars.clone(),
+        ..Vars::default()
+    };
+    match expr::eval(&call, &vars, &store.functions) {
+        Err(error) if ["syntax", "unknown_name", "arity", "too_deep"].contains(&error.key) => {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `<item> [amount]` or `<item> <depth> <amount>`, CalcMod's order.
+pub fn craft_arguments(
+    world: &dyn World,
+    name: &str,
+    args: &[&str],
+) -> Result<track::Goal, CalcError> {
+    let eval = |input: &str| count(world.eval(input, 64)?);
+    let (item, depth, amount) = match args {
+        [item] => (item, 1, 1),
+        [item, amount] => (item, 1, eval(amount)?),
+        [item, depth, amount] => (item, eval(depth)?, eval(amount)?),
+        _ => return Err(usage(name)),
+    };
+    Ok(track::Goal {
+        item: item_id(item),
+        amount,
+        depth: depth.clamp(1, 16) as u32,
+    })
+}
+
+/// The commands that are numbers in, lines out. `rest` is everything after the command's
+/// name and `args` its [`words`].
+pub fn run(world: &dyn World, name: &str, rest: &str, args: &[&str]) -> Reply {
+    let eval = |input: &str| world.eval(input, 64);
+    let here = || {
+        world
+            .position()
+            .ok_or_else(|| CalcError::with("no_player", name))
+    };
+    match name {
+        "itemtostack" | "stacktoitem" | "itemtosb" | "sbtoitem" => {
+            let (input, size) = match args.split_last() {
+                Some((&flag @ ("x1" | "x16" | "x64"), before)) if !before.is_empty() => {
+                    let cut = rest.trim_end().len() - flag.len();
+                    (rest[..cut].trim_end(), flag[1..].parse().unwrap_or(64))
+                }
+                _ => (rest, 64),
+            };
+            if input.is_empty() {
+                return Err(usage(name));
+            }
+            let value = world.eval(input, size)?;
+            match name {
+                "itemtostack" => units::item_to_stack(value, input, size),
+                "stacktoitem" => units::stack_to_item(value, input, size),
+                "itemtosb" => units::item_to_sb(value, input, size),
+                _ => units::sb_to_item(value, input, size),
+            }
+        }
+        "storage" => match args {
+            [rate] => farm::sorters(eval(rate)?, rate, 1.0),
+            [speed, rate] => farm::sorters(eval(rate)?, rate, eval(speed)?),
+            _ => Err(usage(name)),
+        },
+        "allaystorage" if !rest.is_empty() => farm::allays(world.eval(rest, 1)?, rest),
+        "rates" => match args {
+            [items, seconds] => farm::rates(eval(items)?, eval(seconds)?, items, seconds),
+            _ => Err(usage(name)),
+        },
+        "random" => {
+            let (min, max) = match args {
+                [max] => (0.0, eval(max)?),
+                ["minmax", min, max] | [min, max] => (eval(min)?, eval(max)?),
+                _ => return Err(usage(name)),
+            };
+            farm::random(min, max, world.seed())
+        }
+        "nether" | "overworld" => {
+            let pos = match args {
+                [] => here()?,
+                // The height doesn't change through a portal; outside a world it is 0.
+                [x, z] => [
+                    eval(x)?,
+                    world.position().map_or(0.0, |p| p[1].floor()),
+                    eval(z)?,
+                ],
+                [x, y, z] => [eval(x)?, eval(y)?, eval(z)?],
+                _ => return Err(usage(name)),
+            };
+            if name == "nether" {
+                coords::nether(pos)
+            } else {
+                coords::overworld(pos)
+            }
+        }
+        "dist" => {
+            let (three_d, args) = match args {
+                ["3d", tail @ ..] => (true, tail),
+                _ => (false, args),
+            };
+            let flat = |x: &str, z: &str| Ok::<_, CalcError>([eval(x)?, 0.0, eval(z)?]);
+            let full =
+                |x: &str, y: &str, z: &str| Ok::<_, CalcError>([eval(x)?, eval(y)?, eval(z)?]);
+            let (a, b) = match args {
+                [x, z] if !three_d => (here()?, flat(x, z)?),
+                [x, y, z] => (here()?, full(x, y, z)?),
+                [x, z, x2, z2] if !three_d => (flat(x, z)?, flat(x2, z2)?),
+                [x, y, z, x2, y2, z2] => (full(x, y, z)?, full(x2, y2, z2)?),
+                _ => return Err(usage(name)),
+            };
+            coords::distance(a, b, three_d)
+        }
+        "secondstohopperclock" if !rest.is_empty() => redstone::hopper_clock(eval(rest)?, rest),
+        "secondstorepeater" if !rest.is_empty() => redstone::repeater(eval(rest)?, rest),
+        "signaltoitems" => match args {
+            [container, signal @ ..] if !signal.is_empty() => {
+                redstone::signal_to_items(container, eval(&signal.join(" "))?)
+            }
+            _ => Err(usage(name)),
+        },
+        "barter" => match args {
+            ["togold", amount, item] => barter::to_gold(eval(amount)?, amount, item),
+            ["toitem", gold, item] => barter::to_items(eval(gold)?, gold, item),
+            _ => Err(usage(name)),
+        },
+        "craft" => {
+            let goal = craft_arguments(world, name, args)?;
+            let have = world.inventory(true);
+            let plan = craft::plan(
+                &world.recipe_book(),
+                &goal.item,
+                goal.amount,
+                goal.depth,
+                &have,
+            )?;
+            Ok(craft::plan_lines(&plan, &goal.item, goal.amount, &|id| {
+                world.stack_size(id)
+            }))
+        }
+        "craftinv" => {
+            // "How many can I make" counts whole chains, from logs to the tool.
+            let (item, depth) = match args {
+                [item] => (item, 16),
+                [item, depth] => (item, count(eval(depth)?)?.clamp(1, 16) as u32),
+                _ => return Err(usage(name)),
+            };
+            let item = item_id(item);
+            let book = world.recipe_book();
+            if !book.has(&item) {
+                return Err(CalcError::with("no_recipe", item));
+            }
+            let most = craft::max_craftable(&book, &item, depth, &world.inventory(true));
+            Ok(craft::max_lines(&item, most, world.stack_size(&item)))
+        }
+        "count" => match args {
+            [item] => {
+                let item = item_id(item);
+                tools::carried(
+                    &item,
+                    &world.inventory(false),
+                    &world.inventory(true),
+                    world.stack_size(&item),
+                )
+            }
+            _ => Err(usage(name)),
+        },
+        "fuel" => {
+            // The last word is the fuel when it names an item; else it ends the expression.
+            let (input, named) = match args.split_last() {
+                Some((last, before)) if !before.is_empty() && world.is_item(&item_id(last)) => {
+                    let cut = rest.trim_end().len() - last.len();
+                    (rest[..cut].trim_end(), Some(item_id(last)))
+                }
+                _ => (rest, None),
+            };
+            if input.is_empty() {
+                return Err(usage(name));
+            }
+            tools::fuel(
+                eval(input)?,
+                input,
+                named.as_deref(),
+                &|id| world.burn_time(id),
+                &|id| world.stack_size(id),
+            )
+        }
+        "xp" => {
+            let (level, progress) = world.experience().unwrap_or((0, 0.0));
+            match args {
+                [to] => tools::experience(f64::from(level), progress, eval(to)?),
+                [from, to] => tools::experience(eval(from)?, 0.0, eval(to)?),
+                _ => Err(usage(name)),
+            }
+        }
+        "beacon" => match args {
+            [level] => tools::beacon(eval(level)?, 1.0),
+            [level, beacons] => tools::beacon(eval(level)?, eval(beacons)?),
+            _ => Err(usage(name)),
+        },
+        "area" => {
+            let point =
+                |x: &str, y: &str, z: &str| Ok::<_, CalcError>([eval(x)?, eval(y)?, eval(z)?]);
+            match args {
+                [x, y, z] => tools::area(here()?, point(x, y, z)?),
+                [x, y, z, x2, y2, z2] => tools::area(point(x, y, z)?, point(x2, y2, z2)?),
+                _ => Err(usage(name)),
+            }
+        }
+        "circle" | "sphere" if !rest.is_empty() => tools::shape(eval(rest)?, name == "sphere"),
+        "chunk" => match args {
+            [] => {
+                let [x, _, z] = here()?;
+                tools::chunk(x, z)
+            }
+            [x, z] => tools::chunk(eval(x)?, eval(z)?),
+            _ => Err(usage(name)),
+        },
+        _ => Err(usage(name)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A world with a player at -40.5 72 3.5, level 5, some items and the torch recipe.
+    struct Fake {
+        player: bool,
+    }
+
+    impl World for Fake {
+        fn eval(&self, input: &str, stack_size: u32) -> Result<f64, CalcError> {
+            let vars = Vars {
+                stack_size,
+                ..Vars::default()
+            };
+            expr::eval(input, &vars, &Default::default())
+        }
+        fn position(&self) -> Option<[f64; 3]> {
+            self.player.then_some([-40.5, 72.0, 3.5])
+        }
+        fn experience(&self) -> Option<(u32, f32)> {
+            self.player.then_some((5, 0.0))
+        }
+        fn inventory(&self, packed: bool) -> HashMap<String, u64> {
+            let coal = if packed { 70 } else { 6 };
+            HashMap::from([
+                ("minecraft:coal".to_owned(), coal),
+                ("minecraft:stick".to_owned(), 3),
+            ])
+        }
+        fn recipe_book(&self) -> craft::Book {
+            let one = |id: &str| vec![format!("minecraft:{id}")];
+            craft::Book::new(vec![craft::PlanRecipe {
+                output: "minecraft:torch".to_owned(),
+                count: 4,
+                ingredients: vec![one("coal"), one("stick")],
+            }])
+        }
+        fn stack_size(&self, _: &str) -> u32 {
+            64
+        }
+        fn is_item(&self, item: &str) -> bool {
+            ["minecraft:coal", "minecraft:dirt"].contains(&item)
+        }
+        fn burn_time(&self, item: &str) -> Option<u32> {
+            (item == "minecraft:coal").then_some(1600)
+        }
+        fn seed(&self) -> u64 {
+            7
+        }
+    }
+
+    fn ask(line: &str) -> Reply {
+        let parts = words(line);
+        run(
+            &Fake { player: true },
+            parts[0],
+            after(line, &parts, 1),
+            &parts[1..],
+        )
+    }
+
+    /// The first line's key and arguments.
+    fn first(line: &str) -> (&'static str, Vec<String>) {
+        let reply = ask(line).unwrap_or_else(|error| panic!("{line}: {error:?}"));
+        let args = reply[0]
+            .args
+            .iter()
+            .map(|arg| match arg {
+                Arg::Input(t) | Arg::Value(t) | Arg::Item(t) => t.clone(),
+            })
+            .collect();
+        (reply[0].key, args)
+    }
+
+    #[test]
+    fn words_keep_parentheses_together() {
+        let line = "rates  (3 * (sb + 1))  60 ";
+        let parts = words(line);
+        assert_eq!(parts, ["rates", "(3 * (sb + 1))", "60"]);
+        assert_eq!(after(line, &parts, 2), "60 ");
+        assert_eq!(after(line, &parts, 3), "");
+        // Unbalanced text splits without panicking: the stray `)` is cancelled by the `(`.
+        assert_eq!(words(") ( zł 1"), [")", "(", "zł", "1"]);
+    }
+
+    #[test]
+    fn the_stack_size_flag_changes_the_variables_too() {
+        // `stack` follows the flag: 3 stacks of 16 are 48 items.
+        assert_eq!(
+            first("itemtostack 3*stack x16").1,
+            ["3*stack", "16", "3", "0"]
+        );
+        assert_eq!(first("itemtostack 3*stack").1, ["3*stack", "64", "3", "0"]);
+        assert_eq!(first("itemtostack 100 x1 ").1[1], "1");
+        assert_eq!(ask("itemtostack").unwrap_err().key, "usage");
+    }
+
+    #[test]
+    fn distance_forms() {
+        // Two numbers are x z, measured from the player.
+        assert_eq!(first("dist -41 100").1[2], "97");
+        assert_eq!(first("dist 0 0 3 4").1[2], "5");
+        // Without 3d the height is ignored; with it, it counts.
+        assert_eq!(first("dist 0 0 0 3 12 4").1[2], "5");
+        assert_eq!(
+            first("dist 3d 0 0 0 3 12 4"),
+            (
+                "distance_3d",
+                vec!["0 0 0".into(), "3 12 4".into(), "13".into()]
+            )
+        );
+        assert_eq!(ask("dist 3d 1 2").unwrap_err().key, "usage");
+    }
+
+    #[test]
+    fn portals_use_the_player_when_asked_nothing() {
+        // -40.5 is block -41, which is Nether block -6.
+        assert_eq!(first("nether").1, ["-41 72 3", "-6 72 0"]);
+        assert_eq!(first("nether 800 -80").1, ["800 72 -80", "100 72 -10"]);
+        let nowhere = Fake { player: false };
+        assert_eq!(
+            run(&nowhere, "nether", "", &[]).unwrap_err().key,
+            "no_player"
+        );
+        assert!(run(&nowhere, "nether", "8 8", &["8", "8"]).is_ok());
+    }
+
+    #[test]
+    fn crafting_counts_the_inventory() {
+        let goal =
+            craft_arguments(&Fake { player: true }, "craft", &["Torch", "2", "2*4"]).unwrap();
+        assert_eq!(
+            goal,
+            track::Goal {
+                item: "minecraft:torch".into(),
+                amount: 8,
+                depth: 2
+            }
+        );
+        assert_eq!(first("craftinv torch").1[1], "12");
+        assert!(
+            ask("craft torch 8")
+                .unwrap()
+                .iter()
+                .any(|l| l.key == "craft_ready")
+        );
+        assert_eq!(ask("craft torch 1 2 3").unwrap_err().key, "usage");
+    }
+
+    #[test]
+    fn counting_separates_what_is_packed() {
+        let reply = ask("count coal").unwrap();
+        assert_eq!(reply[0].args[1], Arg::Value("70 (1 st + 6)".into()));
+        assert_eq!(reply[1].args[0], Arg::Value("64 (1 st)".into()));
+    }
+
+    #[test]
+    fn fuel_takes_a_trailing_fuel_name_or_lists_the_common_ones() {
+        let named = ask("fuel 2*64 coal").unwrap();
+        assert_eq!(named[0].args[0], Arg::Input("2*64".into()));
+        assert_eq!(named[1].args[1], Arg::Value("16".into()));
+        assert_eq!(ask("fuel 10 dirt").unwrap_err().key, "not_fuel");
+        // A last word that is no item belongs to the expression.
+        assert_eq!(first("fuel 2 * stack").1, ["2 * stack"]);
+        assert_eq!(ask("fuel coal").unwrap_err().key, "unknown_name");
+    }
+
+    #[test]
+    fn xp_starts_at_the_players_level_or_a_given_one() {
+        // Level 5 is 55 points, level 10 is 160.
+        assert_eq!(first("xp 10").1, ["5", "10", "105"]);
+        assert_eq!(first("xp 0 10").1, ["0", "10", "160"]);
+    }
+
+    #[test]
+    fn every_subcommand_has_a_usage_or_needs_none() {
+        let bare = ["help", "variables", "history", "share", "untrack"];
+        for name in SUBCOMMANDS {
+            let has = usage_line(name).trim_end() != format!("/calc {name}");
+            assert_eq!(has, !bare.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn no_command_panics_on_junk() {
+        let junk = [
+            "",
+            "x16",
+            "x1",
+            "3d",
+            "( ( (",
+            "zł √ ∜",
+            "1 2 3 4 5 6 7",
+            "-1",
+            "1e308 1e308",
+            "togold",
+            "minmax",
+            "coal",
+        ];
+        for name in SUBCOMMANDS {
+            for rest in junk {
+                let _ = run(&Fake { player: true }, name, rest, &words(rest));
+                let _ = run(&Fake { player: false }, name, rest, &words(rest));
+            }
+        }
+    }
+
+    #[test]
+    fn only_calculations_stay_off_the_server() {
+        let ok = |input: &str| expr::eval(input, &Vars::default(), &Default::default()).is_ok();
+        for kept in ["=2+2", "= 2 * sb", "=pi", "=2+", "=2*stak", "=-(1/0)"] {
+            assert!(chat_calculation(kept, &ok).is_some(), "{kept}");
+        }
+        for sent in [
+            "=)",
+            "=D",
+            "=-)",
+            "=(",
+            "=",
+            "=hello",
+            "=3 days left",
+            "=2 dni później",
+            "2+2",
+        ] {
+            assert_eq!(chat_calculation(sent, &ok), None, "{sent}");
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_newest_good_lines() {
+        let mut text: String = (0..250).map(|i| format!("{i}+0\t{i}\n")).collect();
+        text.push_str("broken line\n2\tnot a number\n");
+        let history = parse_history(&text);
+        assert_eq!(history.len(), HISTORY_KEPT);
+        assert_eq!(history.first().unwrap().1, 50.0);
+        assert_eq!(history.last().unwrap().1, 249.0);
+    }
+
+    #[test]
+    fn a_function_body_is_checked_when_saved() {
+        let check = |body: &str| {
+            let mut store = custom::Store::default();
+            store.add_function("f", body)?;
+            check_body(&store, "f")
+        };
+        assert!(check("[a]*9").is_ok());
+        assert!(check("1+1").is_ok());
+        assert!(check("1/([a]-1)").is_ok());
+        assert_eq!(check("[a]*").unwrap_err().key, "syntax");
+        assert_eq!(check("[a]*nope").unwrap_err().key, "unknown_name");
+        assert_eq!(check("f([a])").unwrap_err().key, "too_deep");
+    }
+
+    #[test]
+    fn copied_results_have_no_separators() {
+        assert_eq!(plain(1_234_567.5), "1234567.5");
+        assert_eq!(item_id("Piston"), "minecraft:piston");
+        assert_eq!(item_id("create:cogwheel"), "create:cogwheel");
+    }
+
+    /// A language file's text for `key`: these files hold one `"key": "text"` per line.
+    fn translation<'a>(file: &'a str, key: &str) -> Option<&'a str> {
+        let start = format!("\"{key}\": \"");
+        file.lines()
+            .find_map(|line| line.trim().strip_prefix(&start))
+    }
+
+    /// A wrong placeholder count only shows up in game, as a broken chat line.
+    #[test]
+    fn every_line_a_command_answers_has_its_text_in_both_languages() {
+        let files = [
+            include_str!("../assets/calculator/lang/en_us.json"),
+            include_str!("../assets/calculator/lang/pl_pl.json"),
+        ];
+        let lines = [
+            "itemtostack 100",
+            "stacktoitem 3",
+            "itemtosb 4000",
+            "sbtoitem 2",
+            "storage 20000",
+            "storage 2 20000",
+            "allaystorage 500",
+            "rates 10 5",
+            "random 4",
+            "nether",
+            "overworld 1 2",
+            "dist 0 0 600 800",
+            "dist 3d 0 0 0 9 9 9",
+            "secondstohopperclock 10",
+            "secondstorepeater 3",
+            "signaltoitems chest 7",
+            "barter togold 3 gravel",
+            "barter toitem 64 string",
+            "craft torch",
+            "craft torch 400",
+            "craft torch 2 4000",
+            "craftinv torch",
+            "craftinv torch 1",
+            "count coal",
+            "count stick",
+            "fuel 500",
+            "xp 40",
+            "beacon 4 3",
+            "area 1 2 3",
+            "circle 12",
+            "sphere 12",
+            "chunk",
+            // Errors.
+            "itemtostack 1.5",
+            "nether 1 2 3 4",
+            "craft nothing",
+            "craft torch 0",
+            "craft torch 2000000",
+            "beacon 9",
+            "fuel 1 coal coal",
+            "signaltoitems pot 1",
+            "signaltoitems chest 99",
+            "barter togold 1 dirt",
+            "circle 5000",
+            "random 9 1",
+            "rates 1 0",
+            "secondstohopperclock 9000",
+            "itemtostack 1/0",
+            "itemtostack nope",
+        ];
+        let mut answered = 0;
+        for command in lines {
+            let (keys, kind): (Vec<(String, usize)>, &str) = match ask(command) {
+                Ok(reply) => (
+                    reply
+                        .iter()
+                        .map(|line| (line.key.to_owned(), line.args.len()))
+                        .collect(),
+                    "msg",
+                ),
+                Err(error) => (vec![(error.key.to_owned(), error.args.len())], "error"),
+            };
+            for (key, args) in keys {
+                for file in files {
+                    let key = format!("calculator.{kind}.{key}");
+                    let text = translation(file, &key)
+                        .unwrap_or_else(|| panic!("{command}: no text for {key}"));
+                    assert_eq!(text.matches("%s").count(), args, "{command}: {key}");
+                }
+                answered += 1;
+            }
+        }
+        assert!(answered > lines.len());
+    }
+}
