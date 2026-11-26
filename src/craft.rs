@@ -238,11 +238,7 @@ impl Book {
 
 /// Whether every item the recipe could take is already being made.
 fn circles(recipe: &Recipe, making: &[String]) -> bool {
-    recipe
-        .slots
-        .iter()
-        .flatten()
-        .all(|id| making.contains(id))
+    recipe.slots.iter().flatten().all(|id| making.contains(id))
 }
 
 /// Whether a recipe dyes one colour of the output into another: some slot takes several
@@ -436,10 +432,7 @@ fn detail_lines(plan: &Plan, stack_size: &dyn Fn(&str) -> u32) -> Vec<Line> {
     }
     if plan.smelted > 0 {
         let fuel = plan.smelted.div_ceil(8);
-        lines.push(Line::new(
-            "craft_fuel",
-            vec![Arg::Value(num(fuel as f64))],
-        ));
+        lines.push(Line::new("craft_fuel", vec![Arg::Value(num(fuel as f64))]));
     }
     for (id, n) in &plan.returned {
         lines.push(Line::new(
@@ -800,14 +793,12 @@ impl<'a> Planner<'a> {
 
     /// Whether `item` may be crafted as an ingredient at this level.
     fn expandable(&self, item: &str, level: u32) -> bool {
-        level < self.depth
-            && !self.chain.iter().any(|c| c == item)
-            && {
-                // The item itself counts as being made while its recipe is chosen.
-                let mut making = self.chain.clone();
-                making.push(item.to_owned());
-                self.book.pick(item, false, &self.inv, &making).is_some()
-            }
+        level < self.depth && !self.chain.iter().any(|c| c == item) && {
+            // The item itself counts as being made while its recipe is chosen.
+            let mut making = self.chain.clone();
+            making.push(item.to_owned());
+            self.book.pick(item, false, &self.inv, &making).is_some()
+        }
     }
 
     fn link(&mut self, parent: &str, child: &str) {
@@ -1455,7 +1446,11 @@ mod tests {
         let book = Book::new(Vec::new()).with(
             Station::Smelt,
             vec![
-                recipe("iron_ingot", 1, &[&["iron_ore", "deepslate_iron_ore", "raw_iron"]]),
+                recipe(
+                    "iron_ingot",
+                    1,
+                    &[&["iron_ore", "deepslate_iron_ore", "raw_iron"]],
+                ),
                 recipe("iron_nugget", 1, &[&["iron_pickaxe"]]),
                 recipe("quartz", 1, &[&["nether_quartz_ore"]]),
             ],
@@ -1487,13 +1482,13 @@ mod tests {
         .with(Station::Smelt, vec![same("iron_ingot", 1, "raw_iron", 1)]);
         let p = plan(&book, "anvil_ish", 1, 2, &have(&[])).unwrap();
         assert_eq!(p.need, pairs(&[("raw_iron", 2)]));
-        assert_eq!(
-            p.steps,
-            vec![(mc("iron_ingot"), 2), (mc("anvil_ish"), 1)]
-        );
+        assert_eq!(p.steps, vec![(mc("iron_ingot"), 2), (mc("anvil_ish"), 1)]);
         assert_eq!(
             p.stations,
-            stations_of(&[("iron_ingot", Station::Smelt), ("anvil_ish", Station::Craft)])
+            stations_of(&[
+                ("iron_ingot", Station::Smelt),
+                ("anvil_ish", Station::Craft)
+            ])
         );
         assert_eq!(p.smelted, 2);
     }
@@ -1508,7 +1503,8 @@ mod tests {
             recipe("lantern", 1, &[&["iron_nugget"], &["torch"]]),
         ]);
         let inv = have(&[("oak_planks", 2), ("coal", 2), ("iron_nugget", 1)]);
-        let goals: [(String, u64, u32); 2] = [("torch".to_owned(), 4, 2), ("lantern".to_owned(), 1, 2)];
+        let goals: [(String, u64, u32); 2] =
+            [("torch".to_owned(), 4, 2), ("lantern".to_owned(), 1, 2)];
         let p = plan_many(&book, &goals, &inv).unwrap();
         assert!(p.need.is_empty());
         assert_eq!(
@@ -1570,10 +1566,7 @@ mod tests {
         // 5 stone: the cutter makes 5 stairs. The table alone would need 6 stone for its 4 stairs.
         let book = Book::new(vec![same("stairs", 4, "stone", 6)])
             .with(Station::Cut, vec![same("stairs", 1, "stone", 1)]);
-        assert_eq!(
-            max_craftable(&book, "stairs", 1, &have(&[("stone", 5)])),
-            5
-        );
+        assert_eq!(max_craftable(&book, "stairs", 1, &have(&[("stone", 5)])), 5);
     }
 
     #[test]
@@ -1581,7 +1574,10 @@ mod tests {
         // Vanilla has both: smelting cobblestone gives stone, cutting stone gives cobblestone.
         let book = Book::new(Vec::new())
             .with(Station::Cut, vec![recipe("cobblestone", 1, &[&["stone"]])])
-            .with(Station::Smelt, vec![recipe("stone", 1, &[&["cobblestone"]])]);
+            .with(
+                Station::Smelt,
+                vec![recipe("stone", 1, &[&["cobblestone"]])],
+            );
         let smooth = plan(&book, "stone", 10, 16, &HashMap::new()).unwrap();
         assert_eq!(smooth.need, [("minecraft:cobblestone".to_owned(), 10)]);
         assert_eq!(smooth.steps, [("minecraft:stone".to_owned(), 10)]);
@@ -1609,7 +1605,11 @@ mod tests {
     #[test]
     fn a_colour_is_not_made_by_dyeing_another() {
         let book = Book::new(vec![
-            recipe("white_wool", 1, &[&["white_dye"], &["red_wool", "blue_wool"]]),
+            recipe(
+                "white_wool",
+                1,
+                &[&["white_dye"], &["red_wool", "blue_wool"]],
+            ),
             recipe("bed", 1, &[&["white_wool"]]),
         ]);
         let bed = plan(&book, "bed", 1, 16, &HashMap::new()).unwrap();

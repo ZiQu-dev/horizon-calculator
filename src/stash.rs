@@ -80,6 +80,12 @@ pub fn partner(pos: [i32; 3], facing: &str, chest_type: &str) -> Option<[i32; 3]
     Some([pos[0].checked_add(dx)?, pos[1], pos[2].checked_add(dz)?])
 }
 
+/// The half of a double chest that is not its key: what an earlier single chest may still be
+/// stored under. `clicked` is the half that was looked at.
+pub fn spare_half(key: &Spot, clicked: [i32; 3], partner: Option<[i32; 3]>) -> Option<[i32; 3]> {
+    partner.map(|partner| if partner == key.pos { clicked } else { partner })
+}
+
 /// The key a container is stored under. An ender chest is one inventory everywhere; a double
 /// chest is keyed by its lower position, so both halves give the same key.
 pub fn spot(dimension: &str, block: &str, pos: [i32; 3], other_half: Option<[i32; 3]>) -> Spot {
@@ -293,16 +299,23 @@ pub fn world_file(
     save_folder: Option<&str>,
     address: Option<&str>,
 ) -> Option<String> {
-    if integrated_local {
-        if let Some(folder) = save_folder.filter(|folder| !folder.is_empty()) {
-            return Some(format!(
-                "stash/local-{:016x}.txt",
-                fnv1a64(folder.as_bytes())
-            ));
-        }
+    if integrated_local && let Some(folder) = save_folder.filter(|folder| !folder.is_empty()) {
+        return Some(format!(
+            "stash/local-{:016x}.txt",
+            fnv1a64(folder.as_bytes())
+        ));
     }
     let host = normalise_address(address?)?;
-    Some(format!("stash/server-{:016x}.txt", fnv1a64(host.as_bytes())))
+    Some(format!(
+        "stash/server-{:016x}.txt",
+        fnv1a64(host.as_bytes())
+    ))
+}
+
+/// `account`'s own copy of a world's file: `stash/server-<h>-<uuid>.txt`.
+pub fn account_file(world_file: &str, account: u128) -> String {
+    let stem = world_file.strip_suffix(".txt").unwrap_or(world_file);
+    format!("{stem}-{account:032x}.txt")
 }
 
 /// How long ago something was seen, in its largest whole unit.
@@ -485,7 +498,11 @@ mod tests {
             let other_kind = |kind: &str| if kind == "left" { "right" } else { "left" };
             for kind in ["left", "right"] {
                 let there = partner(p, facing, kind).expect("a partner");
-                assert_eq!(partner(there, facing, other_kind(kind)), Some(p), "{facing} {kind}");
+                assert_eq!(
+                    partner(there, facing, other_kind(kind)),
+                    Some(p),
+                    "{facing} {kind}"
+                );
             }
             assert_eq!(partner(p, facing, "single"), None);
         }
@@ -521,10 +538,28 @@ mod tests {
     fn remember_reports_only_observable_changes() {
         let mut stash = Stash::default();
         let chest = overworld(0, 64, 0);
-        assert!(stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 2)]), 10));
-        assert!(!stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 2)]), 20));
+        assert!(stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 2)]),
+            10
+        ));
+        assert!(!stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 2)]),
+            20
+        ));
         assert_eq!(stash.containers[&chest].seen, 20);
-        assert!(stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 3)]), 30));
+        assert!(stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 3)]),
+            30
+        ));
         assert!(stash.remember(
             chest.clone(),
             None,
@@ -532,9 +567,21 @@ mod tests {
             items(&[("minecraft:stone", 3)]),
             31
         ));
-        assert!(stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 0)]), 40));
+        assert!(stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 0)]),
+            40
+        ));
         assert!(stash.containers.is_empty());
-        assert!(!stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 0)]), 50));
+        assert!(!stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 0)]),
+            50
+        ));
     }
 
     #[test]
@@ -554,7 +601,10 @@ mod tests {
             ]),
             5,
         );
-        assert_eq!(stash.containers[&chest].items, items(&[("minecraft:ok", 4)]));
+        assert_eq!(
+            stash.containers[&chest].items,
+            items(&[("minecraft:ok", 4)])
+        );
     }
 
     #[test]
@@ -564,17 +614,41 @@ mod tests {
             dimension: "a b".to_owned(),
             pos: [0, 0, 0],
         };
-        assert!(!stash.remember(bad_dimension, None, CHEST, items(&[("minecraft:stone", 1)]), 1));
-        assert!(!stash.remember(overworld(0, 0, 0), None, "", items(&[("minecraft:stone", 1)]), 1));
+        assert!(!stash.remember(
+            bad_dimension,
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 1)]),
+            1
+        ));
+        assert!(!stash.remember(
+            overworld(0, 0, 0),
+            None,
+            "",
+            items(&[("minecraft:stone", 1)]),
+            1
+        ));
         assert!(stash.containers.is_empty());
     }
 
     #[test]
     fn remember_forgets_a_single_chest_that_became_a_double_one() {
         let mut stash = Stash::default();
-        stash.remember(overworld(4, 70, 3), None, CHEST, items(&[("minecraft:stone", 1)]), 1);
+        stash.remember(
+            overworld(4, 70, 3),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 1)]),
+            1,
+        );
         let pair = spot(OVERWORLD, CHEST, [4, 70, 3], Some([3, 70, 3]));
-        assert!(stash.remember(pair, Some([4, 70, 3]), CHEST, items(&[("minecraft:gold", 5)]), 2));
+        assert!(stash.remember(
+            pair,
+            Some([4, 70, 3]),
+            CHEST,
+            items(&[("minecraft:gold", 5)]),
+            2
+        ));
         assert!(!stash.containers.contains_key(&overworld(4, 70, 3)));
         assert_eq!(stash.containers.len(), 1);
         assert!(stash.containers.contains_key(&overworld(3, 70, 3)));
@@ -584,7 +658,13 @@ mod tests {
     fn forget_reports_whether_something_was_there() {
         let mut stash = Stash::default();
         let chest = overworld(2, 2, 2);
-        stash.remember(chest.clone(), None, CHEST, items(&[("minecraft:stone", 1)]), 1);
+        stash.remember(
+            chest.clone(),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 1)]),
+            1,
+        );
         assert!(stash.forget(&chest));
         assert!(!stash.forget(&chest));
     }
@@ -595,10 +675,22 @@ mod tests {
         for i in 0..MAX_CONTAINERS as i32 {
             // seen falls as the position rises, so the oldest is the last one written.
             let seen = 10_000 - i as u64;
-            stash.remember(overworld(i, 0, 0), None, CHEST, items(&[("minecraft:stone", 1)]), seen);
+            stash.remember(
+                overworld(i, 0, 0),
+                None,
+                CHEST,
+                items(&[("minecraft:stone", 1)]),
+                seen,
+            );
         }
         assert_eq!(stash.containers.len(), MAX_CONTAINERS);
-        assert!(stash.remember(overworld(9999, 0, 0), None, CHEST, items(&[("minecraft:stone", 1)]), 20_000));
+        assert!(stash.remember(
+            overworld(9999, 0, 0),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 1)]),
+            20_000
+        ));
         assert_eq!(stash.containers.len(), MAX_CONTAINERS);
         assert!(stash.containers.contains_key(&overworld(9999, 0, 0)));
         assert!(!stash.containers.contains_key(&overworld(1999, 0, 0)));
@@ -609,10 +701,22 @@ mod tests {
     fn eviction_ties_go_to_the_smallest_spot_and_spare_the_new_one() {
         let mut stash = Stash::default();
         for i in 0..MAX_CONTAINERS as i32 {
-            stash.remember(overworld(i, 0, 0), None, CHEST, items(&[("minecraft:stone", 1)]), 5);
+            stash.remember(
+                overworld(i, 0, 0),
+                None,
+                CHEST,
+                items(&[("minecraft:stone", 1)]),
+                5,
+            );
         }
         // Seen 1 is the oldest of all, but it is the entry just written.
-        assert!(stash.remember(overworld(9999, 0, 0), None, CHEST, items(&[("minecraft:stone", 1)]), 1));
+        assert!(stash.remember(
+            overworld(9999, 0, 0),
+            None,
+            CHEST,
+            items(&[("minecraft:stone", 1)]),
+            1
+        ));
         assert_eq!(stash.containers.len(), MAX_CONTAINERS);
         assert!(stash.containers.contains_key(&overworld(9999, 0, 0)));
         assert!(!stash.containers.contains_key(&overworld(0, 0, 0)));
@@ -630,15 +734,45 @@ mod tests {
             diamond(&[("minecraft:diamond", 5)]),
             1,
         );
-        stash.remember(overworld(0, 0, 0), None, CHEST, diamond(&[("minecraft:diamond", 2)]), 1);
-        stash.remember(overworld(10, 64, 10), None, CHEST, diamond(&[("minecraft:diamond", 1)]), 1);
-        stash.remember(overworld(1, 1, 1), None, CHEST, diamond(&[("minecraft:iron", 3)]), 1);
+        stash.remember(
+            overworld(0, 0, 0),
+            None,
+            CHEST,
+            diamond(&[("minecraft:diamond", 2)]),
+            1,
+        );
+        stash.remember(
+            overworld(10, 64, 10),
+            None,
+            CHEST,
+            diamond(&[("minecraft:diamond", 1)]),
+            1,
+        );
+        stash.remember(
+            overworld(1, 1, 1),
+            None,
+            CHEST,
+            diamond(&[("minecraft:iron", 3)]),
+            1,
+        );
         let nether = |x: i32| Spot {
             dimension: "minecraft:the_nether".to_owned(),
             pos: [x, 0, 0],
         };
-        stash.remember(nether(-5), None, CHEST, diamond(&[("minecraft:diamond", 9)]), 1);
-        stash.remember(nether(-100), None, CHEST, diamond(&[("minecraft:diamond", 4)]), 1);
+        stash.remember(
+            nether(-5),
+            None,
+            CHEST,
+            diamond(&[("minecraft:diamond", 9)]),
+            1,
+        );
+        stash.remember(
+            nether(-100),
+            None,
+            CHEST,
+            diamond(&[("minecraft:diamond", 4)]),
+            1,
+        );
         stash.remember(
             Spot {
                 dimension: "minecraft:the_end".to_owned(),
@@ -667,7 +801,11 @@ mod tests {
             ]
         );
         assert_eq!(stash.total("minecraft:diamond"), 24);
-        assert!(stash.find("minecraft:gold", OVERWORLD, [0.0, 0.0, 0.0]).is_empty());
+        assert!(
+            stash
+                .find("minecraft:gold", OVERWORLD, [0.0, 0.0, 0.0])
+                .is_empty()
+        );
     }
 
     #[test]
@@ -714,7 +852,10 @@ minecraft:overworld 11 2 3 minecraft:chest 5 minecraft:stone=
         let stash = Stash::parse(text);
         assert_eq!(stash.containers.len(), 2);
         assert_eq!(stash.containers[&overworld(1, 2, 3)].seen, 5);
-        assert_eq!(stash.containers[&overworld(1, 2, 3)].items, items(&[("minecraft:stone", 2)]));
+        assert_eq!(
+            stash.containers[&overworld(1, 2, 3)].items,
+            items(&[("minecraft:stone", 2)])
+        );
         let barrel = &stash.containers[&Spot {
             dimension: String::new(),
             pos: [0, 0, 0],
@@ -805,8 +946,14 @@ minecraft:overworld 11 2 3 minecraft:chest 5 minecraft:stone=
             ))
         );
         let server = format!("stash/server-{:016x}.txt", fnv1a64(b"play.example.com"));
-        assert_eq!(world_file(false, None, Some("Play.Example.com.:25565")), Some(server.clone()));
-        assert_eq!(world_file(false, None, Some("play.example.com")), Some(server));
+        assert_eq!(
+            world_file(false, None, Some("Play.Example.com.:25565")),
+            Some(server.clone())
+        );
+        assert_eq!(
+            world_file(false, None, Some("play.example.com")),
+            Some(server)
+        );
         assert_eq!(
             world_file(false, None, Some("play.example.com:25566")),
             Some(format!(
@@ -827,5 +974,33 @@ minecraft:overworld 11 2 3 minecraft:chest 5 minecraft:stone=
         assert_eq!(age(0, 86_400), "1d");
         assert_eq!(age(0, 259_200), "3d");
         assert_eq!(age(500, 100), "0s");
+    }
+
+    #[test]
+    fn a_chest_that_became_double_is_not_counted_twice_from_either_half() {
+        let iron = |n| BTreeMap::from([("minecraft:iron_ingot".to_owned(), n)]);
+        for (clicked, partner) in [([0, 64, 0], [1, 64, 0]), ([1, 64, 0], [0, 64, 0])] {
+            let mut memory = Stash::default();
+            // Both positions once held a single chest.
+            for pos in [clicked, partner] {
+                let single = spot("w", "minecraft:chest", pos, None);
+                memory.remember(single, None, "minecraft:chest", iron(5), 1);
+            }
+            let key = spot("w", "minecraft:chest", clicked, Some(partner));
+            let spare = spare_half(&key, clicked, Some(partner));
+            memory.remember(key, spare, "minecraft:chest", iron(64), 2);
+            assert_eq!(memory.total("minecraft:iron_ingot"), 64, "{clicked:?}");
+        }
+    }
+
+    #[test]
+    fn two_accounts_on_one_server_keep_separate_memories() {
+        let world = world_file(false, None, Some("play.example.com")).unwrap();
+        let (one, two) = (account_file(&world, 1), account_file(&world, 2));
+        assert_ne!(one, two);
+        assert!(
+            one.starts_with("stash/server-") && one.ends_with("01.txt"),
+            "{one}"
+        );
     }
 }

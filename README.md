@@ -22,7 +22,10 @@ written from scratch in Rust. Client side only: it works on any server, and noth
 | `/calc random <max>`, `random <min> <max>` (also CalcMod's `random minmax <min> <max>`) | random number |
 | `/calc custom add <name> [a]*9`, `run`, `list`, `remove`; then `<name>(3)` | your own functions |
 | `/calc set <name> <value>`, `unset <name>` | your own variables |
-| `/calc track <item> [amount]`, `track <item> <depth> <amount>`, `untrack` | what is still missing for a goal, on the HUD |
+| `/calc track <item> [amount]`, `track <item> <depth> <amount>`, `untrack [item]` | goals (up to 16) and what is still missing for them, on the HUD |
+| `/calc project save\|load\|delete <name>`, `project list`, `project plan` | keeps goal lists by name; `plan` prints the whole plan |
+| `/calc find <item>`, `stash`, `stash clear` | where you last saw an item in a container |
+| `/calc hud tl\|tr\|bl\|br\|compact\|full` | the corner of the HUD list; `compact` shows only what is missing |
 | `/calc count <item>` | how many you carry, and how many of those are in shulker boxes and bundles |
 | `/calc fuel <items> [fuel]` | fuel to smelt that many, with the game's burn times |
 | `/calc xp <level>`, `xp <from> <to>` | experience points (and bottles o' enchanting) to a level, from yours by default |
@@ -46,15 +49,23 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 - Barter amounts and chances come from the vanilla 26.3 loot table.
 - Distance adds the heading and the distance through the Nether.
 - **A tracker on the HUD:** `/calc track piston 5` lists each material as `have/need` with its icon, updates as you
-  pick things up (what is already crafted counts too), and tells you when the goal is reached. It is saved between
-  sessions and hidden by F1.
+  pick things up (what is already crafted counts too), and tells you when every goal is reached. Several goals share
+  their materials and surplus. It is saved between sessions and hidden by F1.
+- **Furnace and stonecutter:** plans smelt and cut as well as craft, say how much coal the smelting takes and what
+  comes back (empty buckets). Ingredients are never made by going in circles: no unpacking blocks, no cutting stone
+  back into cobblestone, no re-dyeing, and no smelting ore blocks or tools.
+- **Remembered containers:** what you see in chests, barrels, shulker boxes, hoppers, dispensers and your ender
+  chest is kept per world and server, on your computer only. `/calc find` says where it was and how long ago; the
+  tracker adds `(64 stored)` to a missing material.
+- **Keys over items:** in an inventory, a key of your choice plans the hovered item, another tracks it (press again
+  for one more). Both start unbound (Options > Controls).
 - In a crafting plan, an underlined missing material opens its own plan on click.
 - English and Polish.
 - An optional key (Options > Controls, unbound by default) that opens the chat with `/calc ` typed.
 
 Settings (Options > Mods > Calculator > Config): the `=` shortcut, whether the history is kept between sessions
 (off: the next session starts empty and nothing more is written; use `/calc history clear` to erase what is saved),
-and the HUD tracker.
+the HUD tracker, remembering containers, and planning with the furnace and stonecutter.
 Saved data: `horizon-mod-data/calculator/` in the game folder.
 
 ## With Chat Memory and History
@@ -66,10 +77,18 @@ its own clickable list).
 
 ## Limits
 
-- `craft` uses crafting table recipes with a fixed result that the client knows: vanilla's and content mods', not a
-  server's data pack recipes. Special recipes (dyeing, map copying) are left out. It does not return buckets and the
-  like that a recipe gives back.
-- Only the main inventory is counted, not the armour or off hand slots.
+- Plans use the recipes the client knows: vanilla's and content mods', not a server's data pack recipes. Special
+  recipes (dyeing leather, map copying) and smithing are left out; blasting, smoking and campfires add nothing the
+  furnace doesn't.
+- A plan picks one way to make each thing. It is not a search for the cheapest one.
+- The main inventory and off hand are counted, with what their shulker boxes and bundles hold; armour is not.
+- Memory is per world, account and server address: a LAN world on a new port, or another address of the same
+  server, starts empty.
+- With the hovered-item keys, a plain letter does nothing on the creative screen (it types into the search), and
+  neither key works in an anvil.
+- Remembered contents are what you last saw. Others may have emptied the chest since. A container is noted when you
+  open it with the use key; minecarts, chest boats and mounts are not. A broken container is forgotten when `/calc find`
+  next looks while its chunk is loaded.
 
 ## Build
 

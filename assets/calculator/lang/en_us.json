@@ -2,6 +2,7 @@
   "calculator.error.amount_zero": "The amount must be above zero",
   "calculator.error.arity": "Wrong number of arguments for '%s'",
   "calculator.error.bad_body": "The function body is empty, too long or has a broken [parameter]",
+  "calculator.error.bad_goal": "%s cannot be tracked",
   "calculator.error.bad_name": "'%s' cannot be used as a name",
   "calculator.error.bad_range": "The minimum is above the maximum",
   "calculator.error.bad_time": "The time must be above zero",

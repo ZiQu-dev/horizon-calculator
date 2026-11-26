@@ -98,10 +98,34 @@ mod tests {
 
     #[test]
     fn parse_reads_words_and_keeps_defaults_for_the_rest() {
-        assert_eq!(Layout::parse("bottom-right compact"), Layout { corner: Corner::BottomRight, compact: true });
-        assert_eq!(Layout::parse("TR"), Layout { corner: Corner::TopRight, compact: false });
-        assert_eq!(Layout::parse("  bl\n compact  "), Layout { corner: Corner::BottomLeft, compact: true });
-        assert_eq!(Layout::parse("compact"), Layout { corner: Corner::TopLeft, compact: true });
+        assert_eq!(
+            Layout::parse("bottom-right compact"),
+            Layout {
+                corner: Corner::BottomRight,
+                compact: true
+            }
+        );
+        assert_eq!(
+            Layout::parse("TR"),
+            Layout {
+                corner: Corner::TopRight,
+                compact: false
+            }
+        );
+        assert_eq!(
+            Layout::parse("  bl\n compact  "),
+            Layout {
+                corner: Corner::BottomLeft,
+                compact: true
+            }
+        );
+        assert_eq!(
+            Layout::parse("compact"),
+            Layout {
+                corner: Corner::TopLeft,
+                compact: true
+            }
+        );
         assert_eq!(Layout::parse(""), Layout::default());
         assert_eq!(Layout::parse("sideways 12 %%"), Layout::default());
     }
@@ -109,19 +133,37 @@ mod tests {
     #[test]
     fn serialize_writes_one_line_and_round_trips() {
         assert_eq!(Layout::default().serialize(), "top-left full\n");
-        let layout = Layout { corner: Corner::BottomRight, compact: true };
+        let layout = Layout {
+            corner: Corner::BottomRight,
+            compact: true,
+        };
         assert_eq!(layout.serialize(), "bottom-right compact\n");
         assert_eq!(Layout::parse(&layout.serialize()), layout);
     }
 
     #[test]
     fn apply_reports_unknown_words_and_changes_nothing() {
-        let mut layout = Layout { corner: Corner::TopRight, compact: true };
+        let mut layout = Layout {
+            corner: Corner::TopRight,
+            compact: true,
+        };
         assert!(!layout.apply("diagonal"));
-        assert_eq!(layout, Layout { corner: Corner::TopRight, compact: true });
+        assert_eq!(
+            layout,
+            Layout {
+                corner: Corner::TopRight,
+                compact: true
+            }
+        );
         assert!(layout.apply("BR"));
         assert!(layout.apply("Full"));
-        assert_eq!(layout, Layout { corner: Corner::BottomRight, compact: false });
+        assert_eq!(
+            layout,
+            Layout {
+                corner: Corner::BottomRight,
+                compact: false
+            }
+        );
     }
 
     #[test]
@@ -130,7 +172,13 @@ mod tests {
         // right: 854 - 4 - 100 = 750; bottom: 480 - 48 - 50 = 382.
         let screen = [854.0, 480.0];
         let panel = [100.0, 50.0];
-        let at = |corner| Layout { corner, compact: false }.origin(screen, panel);
+        let at = |corner| {
+            Layout {
+                corner,
+                compact: false,
+            }
+            .origin(screen, panel)
+        };
         assert_eq!(at(Corner::TopLeft), [4.0, 4.0]);
         assert_eq!(at(Corner::TopRight), [750.0, 4.0]);
         assert_eq!(at(Corner::BottomLeft), [4.0, 382.0]);
@@ -140,9 +188,15 @@ mod tests {
     #[test]
     fn origin_never_goes_negative_and_survives_non_finite_input() {
         // Panel bigger than the screen: 50 - 4 - 100 = -54 and 20 - 48 - 50 = -78, both clamp to 0.
-        let layout = Layout { corner: Corner::BottomRight, compact: false };
+        let layout = Layout {
+            corner: Corner::BottomRight,
+            compact: false,
+        };
         assert_eq!(layout.origin([50.0, 20.0], [100.0, 50.0]), [0.0, 0.0]);
         assert_eq!(layout.origin([f32::NAN, 480.0], [100.0, 50.0]), [4.0, 4.0]);
-        assert_eq!(layout.origin([854.0, 480.0], [f32::INFINITY, 50.0]), [4.0, 4.0]);
+        assert_eq!(
+            layout.origin([854.0, 480.0], [f32::INFINITY, 50.0]),
+            [4.0, 4.0]
+        );
     }
 }

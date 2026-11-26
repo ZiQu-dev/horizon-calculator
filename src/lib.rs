@@ -9,7 +9,10 @@ mod craft;
 mod custom;
 mod expr;
 mod farm;
+mod hudlayout;
+mod memory;
 mod redstone;
+mod stash;
 mod tools;
 mod track;
 mod types;
@@ -18,10 +21,12 @@ mod units;
 use commands::{SUBCOMMANDS, after, check_body, plain, usage, words};
 use mod_api::text::{TextClick, TextContent};
 use mod_api::{
-    ClientChatEvent, ClientHost, ClientTickPostEvent, Command, CommandEvent, ConfigFileError,
-    ConfigPath, Flow, GuiLayer, GuiLayerDrawEvent, GuiLayerPlacement, Hooks, Identifier, ItemKey,
-    ItemStack, KeyRegistration, RegisterClientCommandsEvent, RegisterGuiLayersEvent, Registrar,
-    RegistrationContext, SettingSpec, Tag, Text, TextHover,
+    ClientChatEvent, ClientHost, ClientPlayerLoggingOutEvent, ClientTickPostEvent, Command,
+    CommandEvent, ConfigFileError, ConfigPath, EquipmentSlot, Flow, GuiLayer, GuiLayerDrawEvent,
+    GuiLayerPlacement, Hooks, Identifier, InteractionKey, InteractionKeyMappingTriggeredEvent,
+    ItemKey, ItemStack, KeyRegistration, RecipeRule, RegisterClientCommandsEvent,
+    RegisterGuiLayersEvent, Registrar, RegistrationContext, ScreenKeyPressedPreEvent, SettingSpec,
+    Tag, Text, TextHover,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -31,6 +36,9 @@ const ID: &str = "calculator";
 const STORE_FILE: &str = "store.txt";
 const HISTORY_FILE: &str = "history.txt";
 const GOAL_FILE: &str = "track.txt";
+const HUD_FILE: &str = "hud.txt";
+/// Most goals the HUD names one by one.
+const HUD_GOALS: usize = 4;
 const HUD_LAYER: &str = "calculator:tracker";
 /// How often the tracker looks at the inventory, in ticks.
 const TRACK_EVERY: u32 = 10;
@@ -47,13 +55,23 @@ struct State {
     store: custom::Store,
     /// `(input, result)`, oldest first.
     history: Vec<(String, f64)>,
+    projects: track::Projects,
+    layout: hudlayout::Layout,
     tracker: Tracker,
+    memory: memory::Memory,
+    /// Keys pressed over an item, acted on at the next tick (the hook can only read).
+    hovered: Vec<(Hover, String)>,
 }
 
-/// The tracked goal and what the HUD draws for it, refreshed on client ticks.
+#[derive(Clone, Copy)]
+enum Hover {
+    Plan,
+    Track,
+}
+
+/// What the HUD draws for the tracked goals, refreshed on client ticks.
 #[derive(Default)]
 struct Tracker {
-    goal: Option<track::Goal>,
     rows: Vec<HudRow>,
     book: Option<craft::Book>,
     ticks: u32,
@@ -98,14 +116,16 @@ impl State {
         if !self.loaded
             && let Some(store) = read_text(host, STORE_FILE)
             && let Some(history) = read_text(host, HISTORY_FILE)
-            && let Some(goal) = read_text(host, GOAL_FILE)
+            && let Some(goals) = read_text(host, GOAL_FILE)
+            && let Some(layout) = read_text(host, HUD_FILE)
         {
             self.store = custom::Store::parse(&store);
             // Off means the next session starts without the earlier ones' history.
             if keeps_history(host) {
                 self.history = commands::parse_history(&history);
             }
-            self.tracker.goal = track::Goal::parse(&goal);
+            self.projects = track::Projects::parse(&goals);
+            self.layout = hudlayout::Layout::parse(&layout);
             self.loaded = true;
         }
     }
@@ -264,26 +284,33 @@ fn show(host: &mut dyn ClientHost, reply: Reply) {
 
 // ---- crafting --------------------------------------------------------------------------
 
-/// The crafting table recipes the client knows, with fixed results.
-fn recipe_book(host: &dyn ClientHost) -> craft::Book {
-    let recipes = host.recipes_of_type("minecraft:crafting");
-    let recipes = recipes
+/// How the game lists an ingredient's items: its own order, else by name.
+fn accepted(ingredient: &mod_api::Ingredient) -> Vec<String> {
+    if ingredient.order.is_empty() {
+        let mut items: Vec<String> = ingredient.items.iter().cloned().collect();
+        items.sort();
+        items
+    } else {
+        ingredient.order.clone()
+    }
+}
+
+/// The recipes of one type with fixed results.
+fn recipes(host: &dyn ClientHost, kind: &str) -> Vec<craft::PlanRecipe> {
+    host.recipes_of_type(kind)
         .iter()
-        .filter(|recipe| recipe.rule.is_none())
         .filter_map(|recipe| {
-            let result = recipe.results.first()?;
-            let ingredients: Vec<Vec<String>> = recipe
-                .ingredients
-                .iter()
-                .map(|ingredient| {
-                    if ingredient.order.is_empty() {
-                        let mut items: Vec<String> = ingredient.items.iter().cloned().collect();
-                        items.sort();
-                        items
-                    } else {
-                        ingredient.order.clone()
-                    }
-                })
+            // A stonecutter's recipe is a rule; other rules have no fixed result.
+            let (result, slots) = match &recipe.rule {
+                Some(RecipeRule::Stonecutting { input, result }) => (result, vec![accepted(input)]),
+                Some(_) => return None,
+                None => (
+                    recipe.results.first()?,
+                    recipe.ingredients.iter().map(accepted).collect(),
+                ),
+            };
+            let ingredients: Vec<Vec<String>> = slots
+                .into_iter()
                 .filter(|items| !items.is_empty())
                 .collect();
             (!ingredients.is_empty()).then(|| craft::PlanRecipe {
@@ -292,8 +319,28 @@ fn recipe_book(host: &dyn ClientHost) -> craft::Book {
                 ingredients,
             })
         })
-        .collect();
-    craft::Book::new(recipes)
+        .collect()
+}
+
+/// What the client knows how to make, and what crafting hands back (empty buckets).
+fn recipe_book(host: &dyn ClientHost) -> craft::Book {
+    let crafting = recipes(host, "minecraft:crafting");
+    let mut remainders = HashMap::new();
+    let used = crafting.iter().flat_map(|r| r.ingredients.iter().flatten());
+    for id in used.collect::<std::collections::BTreeSet<_>>() {
+        let back =
+            item_key(host, id).and_then(|key| host.item_crafting_remainder(&ItemStack::of(key)));
+        if let Some(back) = back {
+            remainders.insert(id.clone(), back.item().id(host));
+        }
+    }
+    let mut book = craft::Book::new(crafting);
+    if host.setting_bool("stations").unwrap_or(true) {
+        book = book
+            .with(craft::Station::Cut, recipes(host, "minecraft:stonecutting"))
+            .with(craft::Station::Smelt, recipes(host, "minecraft:smelting"));
+    }
+    book.with_remainders(remainders)
 }
 
 fn text_of(tag: &Tag) -> Option<String> {
@@ -337,7 +384,11 @@ fn inventory(host: &dyn ClientHost, packed: bool) -> HashMap<String, u64> {
         .local_player()
         .and_then(|player| player.inventory(host))
         .unwrap_or_default();
-    for stack in &stacks {
+    let offhand = host
+        .local_player()
+        .and_then(|player| host.living(player.entity()))
+        .and_then(|living| living.equipment(host, EquipmentSlot::OffHand));
+    for stack in stacks.iter().chain(offhand.iter()) {
         let count = u64::from(stack.count());
         *have.entry(stack.item().id(host)).or_default() += count;
         if packed && let Some(components) = stack.components() {
@@ -427,60 +478,79 @@ fn local(host: &dyn ClientHost, key: &str, args: &[String]) -> String {
     host.text_string(&tr(key, args)).unwrap_or_default()
 }
 
-fn hud_rows(host: &dyn ClientHost, goal: &track::Goal, progress: &track::Progress) -> Vec<HudRow> {
+fn hud_rows(
+    host: &dyn ClientHost,
+    progress: &track::Progress,
+    layout: hudlayout::Layout,
+    stored: &dyn Fn(&str) -> u64,
+) -> Vec<HudRow> {
     let row = |id: &str, text: String, color: u32| HudRow {
         icon: item_key(host, id),
         text,
         color,
     };
-    let title = format!(
-        "{} {}/{}",
-        item_name(host, &goal.item),
-        progress.made,
-        goal.amount
-    );
-    let mut rows = vec![row(&goal.item, title, GOLD)];
-    for material in progress.materials.iter().take(track::MAX_ROWS) {
-        let text = format!(
+    let plain_row = |text: String, color: u32| HudRow {
+        icon: None,
+        text,
+        color,
+    };
+    let mut rows = Vec::new();
+    let reached = |state: &track::GoalState| state.made >= state.goal.amount;
+    if progress.goals.len() > 1 {
+        let done = progress.goals.iter().filter(|s| reached(s)).count();
+        let args = [done.to_string(), progress.goals.len().to_string()];
+        rows.push(plain_row(local(host, "hud.project", &args), GOLD));
+    }
+    let open: Vec<_> = progress.goals.iter().filter(|s| !reached(s)).collect();
+    for state in open.iter().take(HUD_GOALS) {
+        let name = item_name(host, &state.goal.item);
+        let title = format!("{name} {}/{}", state.made, state.goal.amount);
+        rows.push(row(&state.goal.item, title, GOLD));
+    }
+    if open.len() > HUD_GOALS {
+        let more = (open.len() - HUD_GOALS).to_string();
+        rows.push(plain_row(local(host, "hud.goals_more", &[more]), GOLD));
+    }
+    // Compact: only what is still missing.
+    let shown: Vec<_> = progress
+        .materials
+        .iter()
+        .filter(|m| !layout.compact || m.have < m.need)
+        .collect();
+    for material in shown.iter().take(track::MAX_ROWS) {
+        let mut text = format!(
             "{} {}/{}",
             item_name(host, &material.item),
             material.have,
             material.need
         );
-        let color = if material.have >= material.need {
-            GREEN
-        } else {
-            RED
-        };
+        let missing = material.have < material.need;
+        let kept = stored(&material.item);
+        if missing && kept > 0 {
+            text.push(' ');
+            text.push_str(&local(host, "hud.stored", &[kept.to_string()]));
+        }
+        let color = if missing { RED } else { GREEN };
         rows.push(row(&material.item, text, color));
     }
-    let hidden = progress.materials.len().saturating_sub(track::MAX_ROWS);
-    if hidden > 0 {
-        let text = local(host, "hud.more", &[hidden.to_string()]);
-        rows.push(HudRow {
-            icon: None,
-            text,
-            color: WHITE,
-        });
+    if shown.len() > track::MAX_ROWS {
+        let hidden = (shown.len() - track::MAX_ROWS).to_string();
+        rows.push(plain_row(local(host, "hud.more", &[hidden]), WHITE));
     }
-    if progress.ready(goal) {
-        let text = local(host, "hud.ready", &[]);
-        rows.push(HudRow {
-            icon: None,
-            text,
-            color: GREEN,
-        });
+    if progress.ready() {
+        rows.push(plain_row(local(host, "hud.ready", &[]), GREEN));
     }
     rows
 }
 
 impl State {
-    /// Looks at the inventory and rebuilds the HUD rows; a reached goal ends the tracking.
+    /// Looks at the inventory and rebuilds the HUD rows; reaching every goal ends the
+    /// tracking. A reached goal stays listed until then, so its items count only once.
     fn follow(&mut self, host: &mut dyn ClientHost) {
-        let Some(goal) = self.tracker.goal.clone() else {
+        if self.projects.active.is_empty() {
             self.tracker.rows.clear();
             return;
-        };
+        }
         if self.tracker.looks.is_multiple_of(BOOK_LOOKS) || self.tracker.book.is_none() {
             self.tracker.book = Some(recipe_book(&*host));
         }
@@ -488,39 +558,63 @@ impl State {
         let Some(book) = &self.tracker.book else {
             return;
         };
-        match track::progress(book, &goal, &inventory(&*host, true)) {
-            Ok(progress) if progress.done(&goal) => {
-                let name = styled(Text::literal(item_name(&*host, &goal.item)), "yellow");
-                let amount = Text::literal(goal.amount.to_string());
-                say(
-                    host,
-                    styled(tr("ui.tracked_done", vec![amount, name]), "green"),
-                );
-                let _ = self.set_goal(&*host, None);
+        match track::progress(book, &self.projects.active, &inventory(&*host, true)) {
+            Ok(progress) if progress.done() => {
+                let line = match progress.goals.as_slice() {
+                    [only] => {
+                        let name = item_name(&*host, &only.goal.item);
+                        let name = styled(Text::literal(name), "yellow");
+                        let amount = Text::literal(only.goal.amount.to_string());
+                        tr("ui.tracked_done", vec![amount, name])
+                    }
+                    _ => tr("ui.all_done", Vec::new()),
+                };
+                say(host, styled(line, "green"));
+                let mut projects = self.projects.clone();
+                projects.active.clear();
+                if let Err(error) = self.replace_projects(&*host, projects) {
+                    // Dropped for this session all the same, or this would repeat forever.
+                    self.projects.active.clear();
+                    self.tracker = Tracker::default();
+                    show(host, Err(error));
+                }
             }
-            Ok(progress) => self.tracker.rows = hud_rows(&*host, &goal, &progress),
+            Ok(progress) => {
+                self.memory.open(&*host);
+                self.tracker.rows =
+                    hud_rows(&*host, &progress, self.layout, &|id| self.memory.total(id));
+            }
             // The recipe may be a content mod's that is not loaded here.
             Err(_) => self.tracker.rows.clear(),
         }
     }
 
-    fn set_goal(
+    /// Saves `projects` and only then takes them.
+    fn replace_projects(
         &mut self,
         host: &dyn ClientHost,
-        goal: Option<track::Goal>,
+        projects: track::Projects,
     ) -> Result<(), CalcError> {
         if !self.loaded {
             return Err(CalcError::new("save_failed"));
         }
-        let text = goal
-            .as_ref()
-            .map(track::Goal::serialize)
-            .unwrap_or_default();
-        write_text(host, GOAL_FILE, &text)?;
-        self.tracker = Tracker {
-            goal,
-            ..Tracker::default()
-        };
+        write_text(host, GOAL_FILE, &projects.serialize())?;
+        self.projects = projects;
+        self.tracker = Tracker::default();
+        Ok(())
+    }
+
+    fn add_goal(&mut self, host: &mut dyn ClientHost, goal: track::Goal) -> Result<(), CalcError> {
+        // Plan it once now, so a typo or a missing recipe is said at once.
+        let book = recipe_book(&*host);
+        craft::plan(&book, &goal.item, goal.amount, goal.depth, &HashMap::new())?;
+        let name = styled(Text::literal(item_name(&*host, &goal.item)), "yellow");
+        let amount = Text::literal(goal.amount.to_string());
+        let mut projects = self.projects.clone();
+        projects.add(goal)?;
+        self.replace_projects(&*host, projects)?;
+        say(host, tr("ui.tracking", vec![amount, name]));
+        self.follow(host);
         Ok(())
     }
 
@@ -530,15 +624,183 @@ impl State {
             state: self,
         };
         let goal = commands::craft_arguments(&world, "track", args)?;
-        // Plan it once now, so a typo or a missing recipe is said at once.
-        let book = recipe_book(&*host);
-        craft::plan(&book, &goal.item, goal.amount, goal.depth, &HashMap::new())?;
-        let name = styled(Text::literal(item_name(&*host, &goal.item)), "yellow");
-        let amount = Text::literal(goal.amount.to_string());
-        self.set_goal(&*host, Some(goal))?;
-        say(host, tr("ui.tracking", vec![amount, name]));
+        self.add_goal(host, goal)
+    }
+
+    fn untrack(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        let mut projects = self.projects.clone();
+        let line = match args {
+            [] => {
+                projects.active.clear();
+                tr("ui.untracked", Vec::new())
+            }
+            [item] => {
+                let item = commands::item_id(item);
+                if !projects.remove(&item) {
+                    return Err(CalcError::with("not_tracked", item));
+                }
+                let name = styled(Text::literal(item_name(&*host, &item)), "yellow");
+                tr("ui.untracked_one", vec![name])
+            }
+            _ => return Err(usage("untrack")),
+        };
+        self.replace_projects(&*host, projects)?;
+        say(host, line);
         self.follow(host);
         Ok(())
+    }
+
+    fn project(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        let mut projects = self.projects.clone();
+        let (name, key) = match args {
+            [] | ["list"] => {
+                self.list_projects(host);
+                return Ok(());
+            }
+            ["plan"] => return self.plan_goals(host),
+            ["save", name] => {
+                projects.save(name)?;
+                (*name, "ui.project_saved")
+            }
+            ["load", name] => {
+                projects.load(name)?;
+                (*name, "ui.project_loaded")
+            }
+            ["delete", name] => {
+                projects.delete(name)?;
+                (*name, "ui.project_deleted")
+            }
+            _ => return Err(usage("project")),
+        };
+        self.replace_projects(&*host, projects)?;
+        say(host, tr(key, vec![styled(Text::literal(name), "aqua")]));
+        self.follow(host);
+        Ok(())
+    }
+
+    fn list_projects(&self, host: &mut dyn ClientHost) {
+        if self.projects.saved.is_empty() {
+            return say(host, tr("ui.projects_empty", Vec::new()));
+        }
+        say(host, tr("ui.projects_header", Vec::new()));
+        for (name, goals) in &self.projects.saved {
+            let link = hoverable(
+                styled(Text::literal(format!("  {name}")), "aqua"),
+                TextClick::SuggestCommand(format!("/calc project load {name}")),
+                "hover.use",
+            );
+            let names: Vec<String> = goals
+                .iter()
+                .map(|goal| format!("{} x {}", goal.amount, item_name(&*host, &goal.item)))
+                .collect();
+            let about = styled(Text::literal(format!(": {}", names.join(", "))), "white");
+            say(
+                host,
+                styled(Text::literal(""), "white")
+                    .append(link)
+                    .append(about),
+            );
+        }
+    }
+
+    /// The whole plan of the tracked goals in the chat.
+    fn plan_goals(&self, host: &mut dyn ClientHost) -> Result<(), CalcError> {
+        if self.projects.active.is_empty() {
+            return Err(CalcError::new("no_goals"));
+        }
+        let have = inventory(&*host, true);
+        let (_, open, left) = track::remaining(&self.projects.active, &have);
+        if open.is_empty() {
+            say(host, tr("ui.all_done", Vec::new()));
+            return Ok(());
+        }
+        let plan = craft::plan_many(&recipe_book(&*host), &open, &left)?;
+        let reply = craft::many_lines(&plan, open.len(), &|id| stack_size(&*host, id));
+        show(host, Ok(reply));
+        Ok(())
+    }
+
+    fn hud(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        let mut layout = self.layout;
+        if args.is_empty() || !args.iter().all(|word| layout.apply(word)) {
+            return Err(usage("hud"));
+        }
+        if !self.loaded {
+            return Err(CalcError::new("save_failed"));
+        }
+        write_text(&*host, HUD_FILE, &layout.serialize())?;
+        self.layout = layout;
+        let now = Text::literal(layout.serialize().trim().to_owned());
+        say(host, tr("ui.hud_set", vec![now]));
+        self.follow(host);
+        Ok(())
+    }
+
+    fn find(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        let [item] = args else {
+            return Err(usage("find"));
+        };
+        if !self.memory.open(&*host) {
+            return Err(CalcError::new("no_stash"));
+        }
+        let lines = self.memory.find(&*host, &commands::item_id(item));
+        show(host, Ok(lines));
+        Ok(())
+    }
+
+    fn stash(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        if !self.memory.open(&*host) {
+            return Err(CalcError::new("no_stash"));
+        }
+        match args {
+            [] => {
+                let count = Text::literal(self.memory.count().to_string());
+                say(host, tr("msg.stash_summary", vec![count]));
+            }
+            ["clear"] => {
+                self.memory.clear(&*host)?;
+                say(host, tr("ui.stash_cleared", Vec::new()));
+            }
+            _ => return Err(usage("stash")),
+        }
+        Ok(())
+    }
+
+    /// What the keys pressed over items asked for.
+    fn act_on_hovered(&mut self, host: &mut dyn ClientHost) {
+        for (action, item) in std::mem::take(&mut self.hovered) {
+            let outcome = match action {
+                Hover::Plan => {
+                    let world = Game {
+                        host: &*host,
+                        state: self,
+                    };
+                    let args = [item.as_str()];
+                    let reply = commands::run(&world, "craft", &item, &args);
+                    show(host, reply);
+                    Ok(())
+                }
+                // Pressing again asks for one more.
+                Hover::Track => {
+                    let tracked = self.projects.active.iter().find(|g| g.item == item);
+                    let goal = match tracked {
+                        Some(goal) => track::Goal {
+                            amount: goal.amount.saturating_add(1),
+                            ..goal.clone()
+                        },
+                        None => track::Goal {
+                            item: item.clone(),
+                            amount: 1,
+                            depth: 1,
+                        },
+                    };
+                    self.add_goal(host, goal)
+                }
+            };
+            if let Err(error) = outcome {
+                show(host, Err(error));
+            }
+        }
     }
 
     /// Sends the last calculation to the chat, only when asked to.
@@ -574,9 +836,11 @@ impl Mod {
             "history" => return history(host, &mut state, rest),
             "share" => state.share(host),
             "track" => state.track(host, &parts[1..]),
-            "untrack" => state
-                .set_goal(&*host, None)
-                .map(|()| say(host, tr("ui.untracked", Vec::new()))),
+            "untrack" => state.untrack(host, &parts[1..]),
+            "project" => state.project(host, &parts[1..]),
+            "hud" => state.hud(host, &parts[1..]),
+            "find" => state.find(host, &parts[1..]),
+            "stash" => state.stash(host, &parts[1..]),
             "set" | "unset" | "custom" => manage(host, &mut state, line, &parts)
                 .map(|lines| lines.into_iter().for_each(|text| say(host, text))),
             _ if SUBCOMMANDS.contains(&first) => {
@@ -757,6 +1021,8 @@ impl Hooks for Mod {
             ("equals_shortcut", true),
             ("save_history", true),
             ("show_tracker", true),
+            ("remember_containers", true),
+            ("stations", true),
         ] {
             let label = format!("{ID}.setting.{key}");
             let _ = r.register_setting(
@@ -764,11 +1030,19 @@ impl Hooks for Mod {
                     .tooltip(format!("{label}.tooltip")),
             );
         }
-        r.register_key_mapping(
-            KeyRegistration::new("open", "key.keyboard.unknown")
-                .label("calculator.key.open")
-                .context(mod_api::KeyConflictContext::InGame),
-        );
+        let mappings = [
+            ("open", mod_api::KeyConflictContext::InGame),
+            ("hover_plan", mod_api::KeyConflictContext::Gui),
+            ("hover_track", mod_api::KeyConflictContext::Gui),
+        ];
+        // All unbound until the player chooses keys.
+        for (id, context) in mappings {
+            r.register_key_mapping(
+                KeyRegistration::new(id, "key.keyboard.unknown")
+                    .label(&format!("{ID}.key.{id}"))
+                    .context(context),
+            );
+        }
     }
 
     fn register_client_commands(
@@ -783,12 +1057,27 @@ impl Hooks for Mod {
             add(format!("calc {name}"));
             if !matches!(
                 *name,
-                "craft" | "craftinv" | "track" | "count" | "signaltoitems" | "barter" | "custom"
+                "craft"
+                    | "craftinv"
+                    | "track"
+                    | "count"
+                    | "find"
+                    | "project"
+                    | "signaltoitems"
+                    | "barter"
+                    | "custom"
             ) {
                 add(format!("calc {name} <arguments:text>"));
             }
         }
         add("calc count <item:item>".to_owned());
+        add("calc find <item:item>".to_owned());
+        for sub in ["save", "load", "delete"] {
+            add(format!("calc project {sub} <name:word>"));
+        }
+        for sub in ["list", "plan"] {
+            add(format!("calc project {sub}"));
+        }
         for name in ["craft", "craftinv", "track"] {
             add(format!("calc {name} <item:item>"));
             add(format!("calc {name} <item:item> <arguments:text>"));
@@ -846,10 +1135,63 @@ impl Hooks for Mod {
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.load(&*host);
+        state.act_on_hovered(host);
+        state.memory.tick(&*host);
         state.tracker.ticks = state.tracker.ticks.wrapping_add(1);
-        if state.tracker.goal.is_some() && state.tracker.ticks.is_multiple_of(TRACK_EVERY) {
+        if !state.projects.active.is_empty() && state.tracker.ticks.is_multiple_of(TRACK_EVERY) {
             state.follow(host);
         }
+    }
+
+    /// Notes which container the player is opening: the menu that follows has no position.
+    fn interaction_key_mapping_triggered(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut InteractionKeyMappingTriggeredEvent,
+    ) -> Flow {
+        if matches!(event.key, InteractionKey::Use) {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.memory.using_block(&*host);
+        }
+        Flow::Continue
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyPressedPreEvent<'_>,
+    ) -> Flow {
+        let taken = commands::may_take_key(
+            event.screen.id,
+            event.screen.menu,
+            event.key,
+            event.modifiers,
+        );
+        if event.repeat || !taken {
+            return Flow::Continue;
+        }
+        for (name, action) in [("hover_plan", Hover::Plan), ("hover_track", Hover::Track)] {
+            let bound = host.mod_key(ID, name).is_some_and(|(key, modifiers)| {
+                key == event.key && modifiers.bits == event.modifiers & 0xF
+            });
+            if bound && let Some(item) = host.screen_hovered_item() {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.hovered.push((action, item.id(host)));
+                return Flow::Cancel;
+            }
+        }
+        Flow::Continue
+    }
+
+    fn client_player_logging_out(
+        &self,
+        host: &mut dyn ClientHost,
+        _: &mut ClientPlayerLoggingOutEvent,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.memory.leave(&*host);
+        state.tracker = Tracker::default();
+        state.hovered.clear();
     }
 
     fn register_gui_layers(&self, _: &RegistrationContext, event: &mut RegisterGuiLayersEvent<'_>) {
@@ -868,23 +1210,22 @@ impl Hooks for Mod {
         if rows.is_empty() {
             return;
         }
-        const LEFT: f32 = 4.0;
-        const TOP: f32 = 4.0;
         const ROW: f32 = 12.0;
         let widest = rows
             .iter()
             .map(|row| event.draw.text_width(&row.text))
             .fold(0.0f32, f32::max);
         let size = [widest + 20.0, rows.len() as f32 * ROW + 4.0];
-        event.draw.fill([LEFT, TOP, size[0], size[1]], 0x7800_0000);
+        let [left, top] = state.layout.origin(event.draw.size(), size);
+        event.draw.fill([left, top, size[0], size[1]], 0x7800_0000);
         for (index, row) in rows.iter().enumerate() {
-            let y = TOP + 2.0 + index as f32 * ROW;
+            let y = top + 2.0 + index as f32 * ROW;
             if let Some(icon) = row.icon {
-                event.draw.item(icon, [LEFT + 3.0, y + 1.0], 10.0);
+                event.draw.item(icon, [left + 3.0, y + 1.0], 10.0);
             }
             event
                 .draw
-                .text(&row.text, [LEFT + 16.0, y + 2.0], row.color, true);
+                .text(&row.text, [left + 16.0, y + 2.0], row.color, true);
         }
     }
 }

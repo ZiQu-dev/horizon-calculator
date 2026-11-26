@@ -2,7 +2,7 @@
 //! the decisions around them. The game is behind [`World`], so all of it is tested.
 
 use crate::types::*;
-use crate::{barter, coords, craft, custom, expr, farm, redstone, tools, track, units};
+use crate::{barter, coords, craft, custom, expr, farm, redstone, stash, tools, track, units};
 use std::collections::HashMap;
 
 pub const HISTORY_KEPT: usize = 200;
@@ -18,6 +18,10 @@ pub const SUBCOMMANDS: &[&str] = &[
     "share",
     "track",
     "untrack",
+    "project",
+    "find",
+    "stash",
+    "hud",
     "itemtostack",
     "stacktoitem",
     "itemtosb",
@@ -66,7 +70,11 @@ pub fn usage_line(name: &str) -> String {
         "craft" => "<item> [amount] | <item> <depth> <amount>",
         "craftinv" => "<item> [depth]",
         "track" => "<item> [amount] | <item> <depth> <amount>",
-        "count" => "<item>",
+        "count" | "find" => "<item>",
+        "untrack" => "[item]",
+        "project" => "save <name> | load <name> | delete <name> | list | plan",
+        "stash" => "[clear]",
+        "hud" => "tl | tr | bl | br | compact | full",
         "fuel" => "<items to smelt> [fuel item]",
         "xp" => "<level> | <from level> <to level>",
         "beacon" => "<layers 1-4> [beacons]",
@@ -171,6 +179,21 @@ pub fn chat_calculation<'a>(message: &'a str, ok: &dyn Fn(&str) -> bool) -> Opti
     (numeric && !sentence).then_some(input)
 }
 
+/// Whether a key pressed over an item may be taken from the screen: not where it could be
+/// text, in an anvil's name box or, for a plain character, the creative search.
+pub fn may_take_key(screen: &str, menu: Option<&str>, key: &str, modifiers: u32) -> bool {
+    let types = key
+        .strip_prefix("key.keyboard.")
+        .is_some_and(|name| name.chars().count() == 1 || name == "space");
+    // Control, alt and the system key make no text.
+    let plain = modifiers & !1 == 0;
+    match screen {
+        "inventory" => menu != Some("minecraft:anvil"),
+        "creative" => !(types && plain),
+        _ => false,
+    }
+}
+
 /// `input<TAB>result` per line, oldest first; the newest [`HISTORY_KEPT`] of the good ones.
 pub fn parse_history(text: &str) -> Vec<(String, f64)> {
     let mut entries: Vec<_> = text
@@ -203,6 +226,61 @@ pub fn check_body(store: &custom::Store, name: &str) -> Result<(), CalcError> {
         }
         _ => Ok(()),
     }
+}
+
+/// The most places `find` lists.
+const FIND_ROWS: usize = 8;
+
+/// Where the remembered containers hold `item`, nearest first, as seen from `from` in
+/// `dimension`.
+pub fn find_lines(
+    memory: &stash::Stash,
+    item: &str,
+    dimension: &str,
+    from: [f64; 3],
+    now: u64,
+) -> Vec<Line> {
+    let hits = memory.find(item, dimension, from);
+    let id = || Arg::Item(item.to_owned());
+    if hits.is_empty() {
+        return vec![Line::new("find_none", vec![id()])];
+    }
+    let number = |n: u64| Arg::Value(num(n as f64));
+    let mut lines = vec![Line::new(
+        "find_header",
+        vec![id(), number(memory.total(item))],
+    )];
+    for hit in hits.iter().take(FIND_ROWS) {
+        let age = Arg::Input(stash::age(hit.seen, now));
+        let [x, y, z] = hit.spot.pos;
+        let position = Arg::Value(format!("{x} {y} {z}"));
+        let block = Arg::Item(hit.block.clone());
+        // The ender chest has no place: it is wherever the player opens one.
+        lines.push(if hit.spot.dimension.is_empty() {
+            Line::new("find_ender", vec![number(hit.count), age])
+        } else if hit.spot.dimension == dimension {
+            Line::new("find_row", vec![number(hit.count), block, position, age])
+        } else {
+            let elsewhere = hit.spot.dimension.trim_start_matches("minecraft:");
+            Line::new(
+                "find_elsewhere",
+                vec![
+                    number(hit.count),
+                    block,
+                    Arg::Input(elsewhere.to_owned()),
+                    position,
+                    age,
+                ],
+            )
+        });
+    }
+    if hits.len() > FIND_ROWS {
+        lines.push(Line::new(
+            "find_more",
+            vec![number((hits.len() - FIND_ROWS) as u64)],
+        ));
+    }
+    lines
 }
 
 /// `<item> [amount]` or `<item> <depth> <amount>`, CalcMod's order.
@@ -593,7 +671,7 @@ mod tests {
 
     #[test]
     fn every_subcommand_has_a_usage_or_needs_none() {
-        let bare = ["help", "variables", "history", "share", "untrack"];
+        let bare = ["help", "variables", "history", "share"];
         for name in SUBCOMMANDS {
             let has = usage_line(name).trim_end() != format!("/calc {name}");
             assert_eq!(has, !bare.contains(name), "{name}");
@@ -684,6 +762,48 @@ mod tests {
             .find_map(|line| line.trim().strip_prefix(&start))
     }
 
+    fn remembered() -> stash::Stash {
+        let mut memory = stash::Stash::default();
+        let mut put = |dimension: &str, block: &str, x: i32, count: u64| {
+            let spot = stash::spot(dimension, block, [x, 64, 0], None);
+            let items = std::collections::BTreeMap::from([("minecraft:coal".to_owned(), count)]);
+            memory.remember(spot, None, block, items, 100);
+        };
+        put("minecraft:the_nether", "minecraft:barrel", 1, 3);
+        put("minecraft:overworld", "minecraft:chest", 90, 5);
+        put("minecraft:overworld", "minecraft:chest", 10, 7);
+        put("minecraft:overworld", "minecraft:ender_chest", 500, 11);
+        memory
+    }
+
+    #[test]
+    fn find_lists_the_ender_chest_then_the_nearest_then_other_dimensions() {
+        let lines = find_lines(
+            &remembered(),
+            "minecraft:coal",
+            "minecraft:overworld",
+            [0.0, 64.0, 0.0],
+            220,
+        );
+        let keys: Vec<_> = lines.iter().map(|line| line.key).collect();
+        assert_eq!(
+            keys,
+            [
+                "find_header",
+                "find_ender",
+                "find_row",
+                "find_row",
+                "find_elsewhere"
+            ]
+        );
+        assert_eq!(lines[0].args[1], Arg::Value("26".into()));
+        assert_eq!(lines[2].args[2], Arg::Value("10 64 0".into()));
+        assert_eq!(lines[2].args[3], Arg::Input("2min".into()));
+        assert_eq!(lines[4].args[2], Arg::Input("the_nether".into()));
+        let none = find_lines(&remembered(), "minecraft:dirt", "x", [0.0; 3], 0);
+        assert_eq!(none[0].key, "find_none");
+    }
+
     /// A wrong placeholder count only shows up in game, as a broken chat line.
     #[test]
     fn every_line_a_command_answers_has_its_text_in_both_languages() {
@@ -765,5 +885,108 @@ mod tests {
             }
         }
         assert!(answered > lines.len());
+
+        // The answers that need recipes of other stations, remembered containers or projects.
+        let one = |id: &str| vec![format!("minecraft:{id}")];
+        let made = |output: &str, count: u64, slots: Vec<Vec<String>>| craft::PlanRecipe {
+            output: format!("minecraft:{output}"),
+            count,
+            ingredients: slots,
+        };
+        let book = craft::Book::new(vec![made("pane", 16, vec![one("glass"), one("milk")])])
+            .with(
+                craft::Station::Cut,
+                vec![made("glass", 1, vec![one("block")])],
+            )
+            .with(
+                craft::Station::Smelt,
+                vec![made("block", 1, vec![one("sand")])],
+            )
+            .with_remainders(HashMap::from([(
+                "minecraft:milk".into(),
+                "minecraft:bucket".into(),
+            )]));
+        let goals = [("minecraft:pane".to_owned(), 20, 16)];
+        let plan = craft::plan_many(&book, &goals, &HashMap::new()).unwrap();
+        let mut extra = craft::many_lines(&plan, 1, &|_| 64);
+        for key in [
+            "smelt_step",
+            "cut_step",
+            "craft_fuel",
+            "craft_return",
+            "craft_header_many",
+        ] {
+            assert!(extra.iter().any(|line| line.key == key), "no {key} line");
+        }
+        let seen = remembered();
+        for dimension in ["minecraft:overworld", "minecraft:the_end"] {
+            extra.extend(find_lines(
+                &seen,
+                "minecraft:coal",
+                dimension,
+                [0.0; 3],
+                200,
+            ));
+        }
+        extra.extend(find_lines(&seen, "minecraft:dirt", "x", [0.0; 3], 0));
+        let mut crowded = seen.clone();
+        for x in 0..20 {
+            let spot = stash::spot("x", "minecraft:barrel", [x, 0, 0], None);
+            let items = std::collections::BTreeMap::from([("minecraft:coal".to_owned(), 1)]);
+            crowded.remember(spot, None, "minecraft:barrel", items, 0);
+        }
+        extra.extend(find_lines(&crowded, "minecraft:coal", "x", [0.0; 3], 0));
+        let mut projects = track::Projects::default();
+        let goal = track::Goal {
+            item: "minecraft:pane".into(),
+            amount: 1,
+            depth: 1,
+        };
+        let mut errors = vec![
+            projects.save("a").unwrap_err(),
+            projects.load("a").unwrap_err(),
+        ];
+        for i in 0..=track::MAX_GOALS {
+            let item = format!("minecraft:item_{i}");
+            if let Err(error) = projects.add(track::Goal {
+                item,
+                ..goal.clone()
+            }) {
+                errors.push(error);
+            }
+        }
+        errors.extend(
+            (0..=track::MAX_PROJECTS).filter_map(|i| projects.save(&format!("p{i}")).err()),
+        );
+        let answers = extra
+            .iter()
+            .map(|line| (format!("calculator.msg.{}", line.key), line.args.len()))
+            .chain(
+                errors
+                    .iter()
+                    .map(|error| (format!("calculator.error.{}", error.key), error.args.len())),
+            );
+        for (key, args) in answers {
+            for file in files {
+                let text = translation(file, &key).unwrap_or_else(|| panic!("no text for {key}"));
+                assert_eq!(text.matches("%s").count(), args, "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn keys_that_could_be_text_are_left_to_the_screen() {
+        assert!(may_take_key("inventory", None, "key.keyboard.r", 0));
+        assert!(!may_take_key(
+            "inventory",
+            Some("minecraft:anvil"),
+            "key.keyboard.r",
+            0
+        ));
+        assert!(!may_take_key("creative", None, "key.keyboard.r", 0));
+        assert!(!may_take_key("creative", None, "key.keyboard.r", 1));
+        assert!(may_take_key("creative", None, "key.keyboard.r", 2));
+        assert!(may_take_key("creative", None, "key.keyboard.f6", 0));
+        assert!(!may_take_key("chat", None, "key.keyboard.f6", 0));
     }
 }

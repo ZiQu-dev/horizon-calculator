@@ -2,6 +2,7 @@
   "calculator.error.amount_zero": "Ilość musi być większa od zera",
   "calculator.error.arity": "Zła liczba argumentów dla '%s'",
   "calculator.error.bad_body": "Treść funkcji jest pusta, za długa albo ma zepsuty [parametr]",
+  "calculator.error.bad_goal": "Nie można śledzić: %s",
   "calculator.error.bad_name": "'%s' nie może być nazwą",
   "calculator.error.bad_range": "Minimum jest większe od maksimum",
   "calculator.error.bad_time": "Czas musi być większy od zera",

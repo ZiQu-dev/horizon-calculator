@@ -52,6 +52,15 @@ never make a Craft recipe reversible.
 A slot's choice among alternative INGREDIENTS stays as it is now (inventory-fed first, else the first alternative).
 Cycles (e.g. a Cut or Smelt recipe leading back) are stopped by the existing "not on the current chain" rule.
 
+### Changed after running all vanilla recipes (these override the list above)
+- Never used for an INGREDIENT: unpacking (one slot, nine out); a crafting pair that goes both ways, except
+  packing nine into a `*_block`; recolouring (a slot takes two or more items of the output's family); a cutter
+  recipe whose reverse the furnace makes (stone <-> cobblestone); a recipe fed only by items being made now.
+- "Fewer inputs per output" applies only between recipes of the same materials; then a recipe that hands nothing
+  back wins (sugar from cane).
+- With nothing in the inventory, an alternative that is made from something made from it (chiseled quartz and
+  quartz slabs) is passed over.
+
 ### Returned items
 For every recipe execution, for every slot filled: if the item that filled it has a remainder, `returned` gains
 one of the remainder per item used. Because a slot may be fed by several alternatives, count per item actually

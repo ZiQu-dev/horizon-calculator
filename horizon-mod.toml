@@ -1,6 +1,6 @@
 id = "calculator"
 name = "Calculator"
-version = "0.2.0"
+version = "0.3.0"
 description = "A calculator in the chat with Minecraft shortcuts: /calc and =2+2, stacks and shulkers, crafting plans, redstone, portals, farm rates and your own functions."
 authors = ["ZiQu-dev"]
 api = "0.2"
