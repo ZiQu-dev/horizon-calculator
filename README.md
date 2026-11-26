@@ -100,7 +100,7 @@ planner, every command (through a fake game, `src/commands.rs`) and that each an
 `SPEC.md` describes the original modules.
 
 MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used.
-The icon uses the `calculator` glyph of [Lucide](https://lucide.dev) (ISC License).
+The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ionicons) (MIT License).
 
 ## Status
 

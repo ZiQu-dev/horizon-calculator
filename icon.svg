@@ -1,10 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Glyph: Lucide "calculator" (https://lucide.dev), ISC License, (c) Lucide Contributors. -->
+  <!-- Glyph: Ionicons "calculator-outline" 7.4.0 (https://ionic.io/ionicons), MIT License, (c) 2015-present Ionic. -->
   <rect width="512" height="512" rx="96" fill="#09090b"/>
-  <g transform="translate(76 76) scale(15)" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <rect width="16" height="20" x="4" y="2" rx="2"/>
-    <line x1="8" x2="16" y1="6" y2="6"/>
-    <line x1="16" x2="16" y1="14" y2="18"/>
-    <path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01"/>
-  </g>
+  <g transform="translate(76 76) scale(0.7031)" fill="#a78bfa"><rect x="112" y="48" width="288" height="416" rx="32" ry="32" fill="none" stroke="#a78bfa" stroke-linecap="round" stroke-linejoin="round" stroke-width="32"/><path fill="none" stroke="#a78bfa" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" d="M160.01 112H352v64H160.01z"/><circle cx="168" cy="248" r="24"/><circle cx="256" cy="248" r="24"/><circle cx="344" cy="248" r="24"/><circle cx="168" cy="328" r="24"/><circle cx="256" cy="328" r="24"/><circle cx="168" cy="408" r="24"/><circle cx="256" cy="408" r="24"/><rect x="320" y="304" width="48" height="128" rx="24" ry="24"/></g>
 </svg>
