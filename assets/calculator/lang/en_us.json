@@ -12,6 +12,7 @@
   "calculator.error.division_by_zero": "Division by zero",
   "calculator.error.factorial": "Factorial needs a whole number from 0 to 170",
   "calculator.error.negative": "The value must not be negative",
+  "calculator.error.no_barter_table": "The game's piglin barter table can't be read here",
   "calculator.error.no_goals": "No goals yet: /calc track <item> [amount]",
   "calculator.error.no_player": "'%s' needs a player in a world",
   "calculator.error.no_recipe": "No crafting recipe for '%s'",

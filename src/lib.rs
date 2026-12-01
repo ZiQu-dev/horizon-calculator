@@ -19,12 +19,13 @@ mod types;
 mod units;
 
 use commands::{SUBCOMMANDS, after, check_body, plain, usage, words};
+use mod_api::serde_json;
 use mod_api::text::{TextClick, TextContent};
 use mod_api::{
     ClientChatEvent, ClientHost, ClientPlayerLoggingOutEvent, ClientTickPostEvent, Command,
     CommandEvent, ConfigFileError, ConfigPath, EquipmentSlot, Flow, GuiLayer, GuiLayerDrawEvent,
     GuiLayerPlacement, Hooks, Identifier, InteractionKey, InteractionKeyMappingTriggeredEvent,
-    ItemKey, ItemStack, KeyRegistration, RecipeRule, RegisterClientCommandsEvent,
+    ItemKey, ItemStack, KeyRegistration, PackType, RecipeRule, RegisterClientCommandsEvent,
     RegisterGuiLayersEvent, Registrar, RegistrationContext, ScreenKeyPressedPreEvent, SettingSpec,
     Tag, Text, TextHover,
 };
@@ -419,6 +420,68 @@ fn tag_to_u32(tag: &Tag) -> Option<u32> {
     }
 }
 
+/// The entries of the piglin barter loot table as the player's own game has it (data packs
+/// of content mods included). Entries of other kinds than items are left out.
+fn barter_drops(host: &dyn ClientHost) -> Vec<barter::Drop> {
+    let Some(table) = Identifier::parse("minecraft:loot_table/gameplay/piglin_bartering.json")
+        .ok()
+        .and_then(|id| host.resource(PackType::ServerData, &id))
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    else {
+        return Vec::new();
+    };
+    let list = |value: &serde_json::Value, key: &str| -> Vec<serde_json::Value> {
+        value[key].as_array().cloned().unwrap_or_default()
+    };
+    list(&table, "pools")
+        .iter()
+        .flat_map(|pool| list(pool, "entries"))
+        .filter(|entry| entry["type"] == "minecraft:item")
+        .filter_map(|entry| barter_drop(&entry))
+        .collect()
+}
+
+fn barter_drop(entry: &serde_json::Value) -> Option<barter::Drop> {
+    let number = |value: &serde_json::Value| value.as_f64().map(|n| n.max(0.0) as u32);
+    let mut drop = barter::Drop {
+        item: entry["name"].as_str()?.to_owned(),
+        weight: number(&entry["weight"]).unwrap_or(1),
+        min: 1,
+        max: 1,
+        ..barter::Drop::default()
+    };
+    // One modifier, or a list of them under either name the format has had.
+    let modifiers = ["modifier", "modifiers", "functions"]
+        .iter()
+        .flat_map(|key| match &entry[*key] {
+            serde_json::Value::Array(all) => all.iter().collect(),
+            serde_json::Value::Null => Vec::new(),
+            one => vec![one],
+        });
+    for modifier in modifiers {
+        let kind = modifier["type"].as_str().or(modifier["function"].as_str());
+        match kind {
+            Some("minecraft:set_count") => {
+                let count = &modifier["count"];
+                if let Some(fixed) = number(count) {
+                    (drop.min, drop.max) = (fixed, fixed);
+                } else {
+                    drop.min = number(&count["min"])?;
+                    drop.max = number(&count["max"])?;
+                }
+            }
+            Some("minecraft:set_potion") => {
+                drop.potion = modifier["id"].as_str().map(str::to_owned);
+            }
+            Some("minecraft:enchant_randomly") => {
+                drop.enchantment = modifier["options"].as_str().map(str::to_owned);
+            }
+            _ => {}
+        }
+    }
+    Some(drop)
+}
+
 // ---- the game behind the commands ------------------------------------------------------
 
 struct Game<'a> {
@@ -453,6 +516,9 @@ impl commands::World for Game<'_> {
         let id = Identifier::parse(item).ok()?;
         let ticks = self.host.item_burn_time(self.host.item_key(&id)?)?;
         u32::try_from(ticks).ok()
+    }
+    fn barter_table(&self) -> Vec<barter::Barter> {
+        barter::table(barter_drops(self.host))
     }
     fn seed(&self) -> u64 {
         std::time::SystemTime::now()

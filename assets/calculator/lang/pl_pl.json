@@ -12,6 +12,7 @@
   "calculator.error.division_by_zero": "Dzielenie przez zero",
   "calculator.error.factorial": "Silnia wymaga liczby całkowitej od 0 do 170",
   "calculator.error.negative": "Wartość nie może być ujemna",
+  "calculator.error.no_barter_table": "Nie da się tu odczytać tabeli barteru piglinów z gry",
   "calculator.error.no_goals": "Nie ma jeszcze celów: /calc track <przedmiot> [ilość]",
   "calculator.error.no_player": "'%s' wymaga gracza w świecie",
   "calculator.error.no_recipe": "Brak receptury craftingu dla '%s'",

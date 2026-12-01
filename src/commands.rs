@@ -105,6 +105,8 @@ pub trait World {
     /// A fuel's burn time in ticks.
     fn burn_time(&self, item: &str) -> Option<u32>;
     fn seed(&self) -> u64;
+    /// The piglin barter table from the game's data, empty where it can't be read.
+    fn barter_table(&self) -> Vec<barter::Barter>;
 }
 
 /// The words of a command line; spaces inside parentheses don't split.
@@ -400,8 +402,12 @@ pub fn run(world: &dyn World, name: &str, rest: &str, args: &[&str]) -> Reply {
             _ => Err(usage(name)),
         },
         "barter" => match args {
-            ["togold", amount, item] => barter::to_gold(eval(amount)?, amount, item),
-            ["toitem", gold, item] => barter::to_items(eval(gold)?, gold, item),
+            ["togold", amount, item] => {
+                barter::to_gold(&world.barter_table(), eval(amount)?, amount, item)
+            }
+            ["toitem", gold, item] => {
+                barter::to_items(&world.barter_table(), eval(gold)?, gold, item)
+            }
             _ => Err(usage(name)),
         },
         "craft" => {
@@ -546,6 +552,16 @@ mod tests {
         }
         fn burn_time(&self, item: &str) -> Option<u32> {
             (item == "minecraft:coal").then_some(1600)
+        }
+        fn barter_table(&self) -> Vec<barter::Barter> {
+            let drop = |item: &str| barter::Drop {
+                item: format!("minecraft:{item}"),
+                weight: 1,
+                min: 1,
+                max: 1,
+                ..barter::Drop::default()
+            };
+            barter::table(vec![drop("gravel"), drop("string")])
         }
         fn seed(&self) -> u64 {
             7

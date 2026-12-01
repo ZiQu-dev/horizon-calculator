@@ -86,18 +86,8 @@ whole within 1e-6, |v| <= 1e15, else not_a_count; negatives allowed); min > max 
 seed: splitmix64 with rejection sampling (unbiased). key `random`.
 
 ## barter.rs
-Vanilla 26.3 table, data below. `pub struct Barter { pub name: &'static str, pub id: &'static str, pub weight: u32, pub min: u32, pub max: u32 }`
-`pub const TABLE: &[Barter]`  `pub fn find(name: &str) -> Option<&'static Barter>` (accepts the name, with or without `minecraft:`)
-`pub fn to_items(gold: f64, input: &str, name: &str) -> Reply` lines `barter_items` (input, expected count, Item id) and
-`barter_chance` (percent 1-(1-p)^gold, num rounded to 2 decimals). `pub fn to_gold(amount: f64, input: &str, name: &str) -> Reply`
-line `barter_gold`: (input, Item id, ceil gold, describe(gold,64)). gold/amount are counts via count().
-p = weight/total weight; expected per barter = p * (min+max)/2. Unknown name -> unknown_barter(name).
-name / id / weight / min / max  (count 1 when not listed):
-soul_speed_book book 5 1 1; soul_speed_boots iron_boots 8 1 1; fire_resistance_potion potion 8 1 1;
-fire_resistance_splash_potion splash_potion 8 1 1; water_bottle potion 10 1 1; iron_nugget 10 10 36;
-ender_pearl 10 2 4; dried_ghast 10 1 1; string 20 3 9; quartz 20 5 12; obsidian 40 1 1; crying_obsidian 40 1 3;
-fire_charge 40 1 1; leather 40 2 4; soul_sand 40 2 8; nether_brick 40 2 8; spectral_arrow 40 6 12;
-gravel 40 8 16; blackstone 40 8 16     (ids all get the `minecraft:` prefix)
+Piglin bartering answers from the game's barter loot table. The table is read from the player's own game files
+at runtime (`barter_drops` in `lib.rs`); neither the mod nor this document contains it.
 
 ## craft.rs  (a pure crafting planner)
 ```

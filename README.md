@@ -18,7 +18,7 @@ written from scratch in Rust. Client side only: it works on any server, and noth
 | `/calc dist [3d] <point> [point]` | distance, heading, distance through the Nether; without `3d` the height is ignored |
 | `/calc rates <items> <seconds>` | farm rates |
 | `/calc storage [speed] <items/h>`, `allaystorage <items/h>` | item sorters |
-| `/calc barter togold <n> <item>`, `toitem <gold> <item>` | piglin bartering, from the 26.3 loot table |
+| `/calc barter togold <n> <item>`, `toitem <gold> <item>` | piglin bartering, from the loot table of your own game |
 | `/calc signaltoitems <container> <0-15>` | items for a comparator signal |
 | `/calc secondstohopperclock <s>`, `secondstorepeater <s>` | redstone timing |
 | `/calc random <max>`, `random <min> <max>` (also CalcMod's `random minmax <min> <max>`) | random number |
@@ -48,7 +48,7 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 - A real parser for expressions: variables are names, not text replaced inside the expression.
 - `craft` plans whole chains: surplus from one craft is used by the next, what you already carry (shulker boxes and
   bundles included) is subtracted, and it never "makes" iron ingots out of iron blocks.
-- Barter amounts and chances come from the vanilla 26.3 loot table.
+- Barter amounts and chances come from the loot table in your own game, read while you play.
 - Distance adds the heading and the distance through the Nether.
 - **A tracker on the HUD:** `/calc track piston 5` lists each material as `have/need` with its icon, updates as you
   pick things up (what is already crafted counts too), and tells you when every goal is reached. Several goals share
@@ -72,7 +72,8 @@ Saved data: `horizon-mod-data/calculator/` in the game folder.
 
 ## With Chat Memory and History
 
-The two mods need nothing from each other and pin the same Horizon build.
+The two mods need nothing from each other. Version 0.3.0 was tried beside it on the same Horizon build; since 0.3.1
+Calculator pins a newer one, and mods in one build must agree on the pin.
 [Chat Memory and History](https://github.com/ZiQu-dev/horizon-more-chat-history) keeps 16384 chat lines between
 sessions, so old results stay in the chat (as plain text: it does not keep click actions; `/calc history` keeps
 its own clickable list).
@@ -92,22 +93,40 @@ its own clickable list).
   open it with the use key; minecarts, chest boats and mounts are not. A broken container is forgotten when `/calc find`
   next looks while its chunk is loaded.
 
+## Multiplayer
+
+Client side only. The tracker HUD, the memory of containers you opened yourself and the `=` shortcut send nothing to the
+server. Some servers may disallow helper mods: check a server's rules first.
+
 ## Build
 
-`cargo horizon-mod build`, then `horizon-launcher native-build . --instance <instance> --trust-native-code`.
-Every file but `src/lib.rs` is plain Rust without the mod API: `cargo test` covers the expression parser, the
-planner, every command (through a fake game, `src/commands.rs`) and that each answer has its text in both languages.
-`SPEC.md` describes the original modules.
+The mod is pinned to `8c40222`, main of the temporary mirror
+[rdbtCVS/horizon](https://github.com/rdbtCVS/horizon) (2026-11-30), used while `horizon-rust/horizon` is
+unavailable. **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
+the registry yet. With a checkout of the commit, build a local developer base and its SDK
+([guide](https://github.com/rdbtCVS/horizon/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)):
 
-MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used.
+```sh
+python3 tools/prebuilt_game.py build SDK_FOLDER                     # in the Horizon checkout
+horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned
+horizon-launcher prepare --version DEVELOPER_TAG
+HORIZON_LAUNCHER_DEVELOPER_SDK=SDK_FOLDER horizon-launcher native-build MOD_FOLDER --version DEVELOPER_TAG --trust-native-code
+```
+
+`cargo test` needs `horizon-mod-api` from the same checkout (point the path in `Cargo.toml` at its
+`crates/horizon-mod-api`). Every file but `src/lib.rs` is plain Rust without the mod API: the tests cover the
+expression parser, the planner, every command (through a fake game, `src/commands.rs`) and that each answer has its
+text in both languages. `SPEC.md` and `SPEC2.md` describe the modules.
+
+MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used. No game data is part of the mod: recipes
+and the barter loot table are read from your own game while you play.
 The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ionicons) (MIT License).
 
 ## Status
 
-0.3.0, pinned to the Horizon Nightly of 2026-11-20 (`0a875da`). Built together with Chat Memory and History by
-launcher 0.2.99. `cargo test`: 212 tests. Tried in game: the commands, crafting plans from the game's own recipes,
-goals and projects, the HUD, the links in chat, the settings and keys, remembered containers (single and double
-chests, ender chest, hopper), and playing as a guest of an unmodded LAN host, in English and Polish.
-Not tried in game: the hovered-item keys' guard while typing in the creative search or an anvil (unit tested only),
-dedicated servers, and the final wording of the Polish `find` lines.
-
+0.3.1, built on 2026-12-01 against Horizon `8c40222` with launcher 0.2.99 and a locally built SDK. `cargo test`:
+206 tests against that commit's `horizon-mod-api`. Tried in game on that build: expressions and `=`, the barter table
+read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel, the HUD tracker with stored counts,
+projects, a remembered chest, click-to-copy and the keys over hovered items. Tried on the earlier pin (`0a875da`,
+version 0.3.0) and not repeated: playing as a LAN guest, double and ender chests, Polish, running beside
+Chat Memory and History.
