@@ -1,6 +1,6 @@
 id = "calculator"
 name = "Calculator"
-version = "0.3.1"
+version = "0.3.2"
 description = "A calculator in the chat with Minecraft shortcuts: /calc and =2+2, stacks and shulkers, crafting plans, redstone, portals, farm rates and your own functions."
 authors = ["ZiQu-dev"]
 api = "0.2"
@@ -10,7 +10,6 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-# main of the temporary mirror github.com/rdbtCVS/horizon (2026-11-30), while horizon-rust/horizon is
-# unavailable. No SDK is published for it: README "Build".
-horizon = "8c402229c92778294e2a729623355f8427372a3c"
+# main of horizon-rust/horizon on GitLab, 2026-12-08. No signed SDK is published for it: README "Build".
+horizon = "1456845d00aa5bb5739ca37040bdcb1686ae4695"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

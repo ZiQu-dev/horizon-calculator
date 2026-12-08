@@ -100,11 +100,11 @@ server. Some servers may disallow helper mods: check a server's rules first.
 
 ## Build
 
-The mod is pinned to `8c40222`, main of the temporary mirror
-[rdbtCVS/horizon](https://github.com/rdbtCVS/horizon) (2026-11-30), used while `horizon-rust/horizon` is
-unavailable. **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
+The mod is pinned to `1456845d`, `main` of [horizon-rust/horizon](https://gitlab.com/horizon-rust/horizon) on GitLab
+(2026-12-08). **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
 the registry yet. With a checkout of the commit, build a local developer base and its SDK
-([guide](https://github.com/rdbtCVS/horizon/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)):
+([guide](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)),
+and use the launcher built from the same checkout:
 
 ```sh
 python3 tools/prebuilt_game.py build SDK_FOLDER                     # in the Horizon checkout
@@ -124,9 +124,9 @@ The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ioni
 
 ## Status
 
-0.3.1, built on 2026-12-01 against Horizon `8c40222` with launcher 0.2.99 and a locally built SDK. `cargo test`:
-206 tests against that commit's `horizon-mod-api`. Tried in game on that build: expressions and `=`, the barter table
-read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel, the HUD tracker with stored counts,
-projects, a remembered chest, click-to-copy and the keys over hovered items. Tried on the earlier pin (`0a875da`,
-version 0.3.0) and not repeated: playing as a LAN guest, double and ender chests, Polish, running beside
-Chat Memory and History.
+0.3.2, built on 2026-12-08 against Horizon `1456845d` with the launcher built from that commit and a locally built SDK.
+`cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build:
+expressions and `=`, the barter table read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel,
+the HUD tracker with stored counts, projects, remembered containers (chest with a shulker box inside, double chest,
+ender chest, hopper), click-to-copy, the keys over hovered items, and playing as a guest of an unmodded LAN host with
+the Polish texts of the mod. Not tried: running beside Chat Memory and History, dedicated servers.
