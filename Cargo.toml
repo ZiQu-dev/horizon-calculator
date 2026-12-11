@@ -1,6 +1,6 @@
 [package]
-name = "mod-calculator"
-version = "0.3.3"
+name = "mod-calc_is_short_for_calculator"
+version = "0.3.4"
 edition = "2024"
 
 [dependencies]

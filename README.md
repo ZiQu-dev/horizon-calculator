@@ -1,4 +1,4 @@
-# Calculator for Horizon
+# Calc Is Short For Calculator (Horizon)
 
 <img src="icon.png" alt="" width="96">
 
@@ -42,7 +42,7 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 
 ## Beyond CalcMod
 
-- `=2*sb` in chat: no command to type, and the message never reaches the server. Text such as `=)` or `=3 days left` is sent as usual.
+- `=2*sb` in chat (off by default, turn it on in the settings): no command to type, and the message never reaches the server. Text such as `=)` or `=3 days left` is sent as usual.
 - Green values copy on click; Shift-click types them into the chat box.
 - `ans`, a history (`/calc history`, click a line to edit it again) kept between sessions, your own variables.
 - A real parser for expressions: variables are names, not text replaced inside the expression.
@@ -65,7 +65,7 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 - English and Polish.
 - An optional key (Options > Controls, unbound by default) that opens the chat with `/calc ` typed.
 
-Settings (Options > Mods > Calculator > Config): the `=` shortcut, whether the history is kept between sessions
+Settings (Options > Mods > Calc Is Short For Calculator > Config): the `=` shortcut, whether the history is kept between sessions
 (off: the next session starts empty and nothing more is written; use `/calc history clear` to erase what is saved),
 the HUD tracker, remembering containers, and planning with the furnace and stonecutter.
 Saved data: `horizon-mod-data/calculator/` in the game folder.
@@ -124,8 +124,8 @@ The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ioni
 
 ## Status
 
-0.3.3, built on 2026-12-11 against Horizon `c4c2a81f` with the launcher built from that commit and a locally built SDK.
-`cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build:
+0.3.4, built on 2026-12-11 against Horizon `c4c2a81f` with the launcher built from that commit and a locally built SDK.
+`cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build (0.3.4 was only smoke-tested after the rename and the `=` default change; the rest was tried on 0.3.3, same code):
 expressions and `=`, the barter table read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel,
 the HUD tracker with stored counts, projects, remembered containers (chest with a shulker box inside, double chest,
 ender chest, hopper), click-to-copy, the keys over hovered items, and playing as a guest of an unmodded LAN host with

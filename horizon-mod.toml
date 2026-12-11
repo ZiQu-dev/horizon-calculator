@@ -1,6 +1,6 @@
-id = "calculator"
-name = "Calculator"
-version = "0.3.3"
+id = "calc_is_short_for_calculator"
+name = "Calc Is Short For Calculator"
+version = "0.3.4"
 description = "A calculator in the chat with Minecraft shortcuts: /calc and =2+2, stacks and shulkers, crafting plans, redstone, portals, farm rates and your own functions."
 authors = ["ZiQu-dev"]
 api = "0.2"

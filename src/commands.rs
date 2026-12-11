@@ -830,8 +830,8 @@ mod tests {
     #[test]
     fn every_line_a_command_answers_has_its_text_in_both_languages() {
         let files = [
-            include_str!("../assets/calculator/lang/en_us.json"),
-            include_str!("../assets/calculator/lang/pl_pl.json"),
+            include_str!("../assets/calc_is_short_for_calculator/lang/en_us.json"),
+            include_str!("../assets/calc_is_short_for_calculator/lang/pl_pl.json"),
         ];
         let lines = [
             "itemtostack 100",
@@ -898,7 +898,7 @@ mod tests {
             };
             for (key, args) in keys {
                 for file in files {
-                    let key = format!("calculator.{kind}.{key}");
+                    let key = format!("calc_is_short_for_calculator.{kind}.{key}");
                     let text = translation(file, &key)
                         .unwrap_or_else(|| panic!("{command}: no text for {key}"));
                     assert_eq!(text.matches("%s").count(), args, "{command}: {key}");
@@ -982,11 +982,11 @@ mod tests {
         );
         let answers = extra
             .iter()
-            .map(|line| (format!("calculator.msg.{}", line.key), line.args.len()))
+            .map(|line| (format!("calc_is_short_for_calculator.msg.{}", line.key), line.args.len()))
             .chain(
                 errors
                     .iter()
-                    .map(|error| (format!("calculator.error.{}", error.key), error.args.len())),
+                    .map(|error| (format!("calc_is_short_for_calculator.error.{}", error.key), error.args.len())),
             );
         for (key, args) in answers {
             for file in files {

@@ -33,14 +33,14 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use types::{Arg, CalcError, Line, Reply, Vars, num};
 
-const ID: &str = "calculator";
+const ID: &str = "calc_is_short_for_calculator";
 const STORE_FILE: &str = "store.txt";
 const HISTORY_FILE: &str = "history.txt";
 const GOAL_FILE: &str = "track.txt";
 const HUD_FILE: &str = "hud.txt";
 /// Most goals the HUD names one by one.
 const HUD_GOALS: usize = 4;
-const HUD_LAYER: &str = "calculator:tracker";
+const HUD_LAYER: &str = "calc_is_short_for_calculator.tracker";
 /// How often the tracker looks at the inventory, in ticks.
 const TRACK_EVERY: u32 = 10;
 /// How many looks a recipe book is kept for, so a reload's recipes arrive.
@@ -1082,7 +1082,7 @@ fn help(host: &mut dyn ClientHost, topic: &str) {
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         for (key, default) in [
-            ("equals_shortcut", true),
+            ("equals_shortcut", false),
             ("save_history", true),
             ("show_tracker", true),
             ("remember_containers", true),
@@ -1174,7 +1174,7 @@ impl Hooks for Mod {
 
     /// `=2+2` answers only to you: the message never leaves the client.
     fn client_chat(&self, host: &mut dyn ClientHost, event: &mut ClientChatEvent<'_>) -> Flow {
-        if !host.setting_bool("equals_shortcut").unwrap_or(true) {
+        if !host.setting_bool("equals_shortcut").unwrap_or(false) {
             return Flow::Continue;
         }
         if !event.message.starts_with('=') {
