@@ -100,10 +100,10 @@ server. Some servers may disallow helper mods: check a server's rules first.
 
 ## Build
 
-The mod is pinned to `1456845d`, `main` of [horizon-rust/horizon](https://gitlab.com/horizon-rust/horizon) on GitLab
-(2026-12-08). **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
+The mod is pinned to `c4c2a81f`, `main` of [horizon-rust/horizon](https://github.com/horizon-rust/horizon)
+(2026-12-11). **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
 the registry yet. With a checkout of the commit, build a local developer base and its SDK
-([guide](https://gitlab.com/horizon-rust/horizon/-/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)),
+([guide](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)),
 and use the launcher built from the same checkout:
 
 ```sh
@@ -124,9 +124,9 @@ The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ioni
 
 ## Status
 
-0.3.2, built on 2026-12-08 against Horizon `1456845d` with the launcher built from that commit and a locally built SDK.
+0.3.3, built on 2026-12-11 against Horizon `c4c2a81f` with the launcher built from that commit and a locally built SDK.
 `cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build:
 expressions and `=`, the barter table read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel,
 the HUD tracker with stored counts, projects, remembered containers (chest with a shulker box inside, double chest,
 ender chest, hopper), click-to-copy, the keys over hovered items, and playing as a guest of an unmodded LAN host with
-the Polish texts of the mod. Not tried: running beside Chat Memory and History, dedicated servers.
+the Polish texts of the mod. Not tried: running beside other mods that pin another build, dedicated servers.
