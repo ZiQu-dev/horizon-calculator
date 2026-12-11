@@ -40,7 +40,7 @@ const GOAL_FILE: &str = "track.txt";
 const HUD_FILE: &str = "hud.txt";
 /// Most goals the HUD names one by one.
 const HUD_GOALS: usize = 4;
-const HUD_LAYER: &str = "calc_is_short_for_calculator.tracker";
+const HUD_LAYER: &str = "calc_is_short_for_calculator:tracker";
 /// How often the tracker looks at the inventory, in ticks.
 const TRACK_EVERY: u32 = 10;
 /// How many looks a recipe book is kept for, so a reload's recipes arrive.

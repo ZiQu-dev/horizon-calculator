@@ -100,21 +100,14 @@ server. Some servers may disallow helper mods: check a server's rules first.
 
 ## Build
 
-The mod is pinned to `c4c2a81f`, `main` of [horizon-rust/horizon](https://github.com/horizon-rust/horizon)
-(2026-12-11). **No signed SDK or Nightly is published for that commit**, so a released launcher can't build the mod from
-the registry yet. With a checkout of the commit, build a local developer base and its SDK
-([guide](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods/07-local-developer-builds.md)),
-and use the launcher built from the same checkout:
+The mod is pinned to `f1bb66f`, a build of [horizon-rust/horizon](https://github.com/horizon-rust/horizon) with a published signed SDK (2026-11-22).
 
 ```sh
-python3 tools/prebuilt_game.py build SDK_FOLDER                     # in the Horizon checkout
-horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned
-horizon-launcher prepare --version DEVELOPER_TAG
-HORIZON_LAUNCHER_DEVELOPER_SDK=SDK_FOLDER horizon-launcher native-build MOD_FOLDER --version DEVELOPER_TAG --trust-native-code
+cargo horizon-mod build      # fetches the signed SDK of the pin into .horizon/sdk and packages the mod
+horizon-launcher native-build MOD_FOLDER --trust-native-code   # compiles it for an instance on that Horizon build
 ```
 
-`cargo test` needs `horizon-mod-api` from the same checkout (point the path in `Cargo.toml` at its
-`crates/horizon-mod-api`). Every file but `src/lib.rs` is plain Rust without the mod API: the tests cover the
+`cargo test` uses the SDK that `cargo horizon-mod build` put in `.horizon/sdk`. Every file but `src/lib.rs` is plain Rust without the mod API: the tests cover the
 expression parser, the planner, every command (through a fake game, `src/commands.rs`) and that each answer has its
 text in both languages. `SPEC.md` and `SPEC2.md` describe the modules.
 
@@ -124,7 +117,7 @@ The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ioni
 
 ## Status
 
-0.3.4, built on 2026-12-11 against Horizon `c4c2a81f` with the launcher built from that commit and a locally built SDK.
+0.3.5 is pinned to Horizon `f1bb66f`, which has a published, signed SDK (`sdk-f1bb66f`): `cargo horizon-mod build` makes the package and the launcher compiles it against that SDK.
 `cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build (0.3.4 was only smoke-tested after the rename and the `=` default change; the rest was tried on 0.3.3, same code):
 expressions and `=`, the barter table read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel,
 the HUD tracker with stored counts, projects, remembered containers (chest with a shulker box inside, double chest,
