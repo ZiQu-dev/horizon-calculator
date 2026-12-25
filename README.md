@@ -10,7 +10,7 @@ written from scratch in Rust. Client side only: it works on any server, and noth
 
 | Command | What |
 |---|---|
-| `/calc <expression>` or `=<expression>` in chat | `+ - * / : # ^ ^^ ! % √ ∛ ∜`, `2stack`, `5k`, `sqrt log min max gcd …` |
+| `/calc <expression>`, or `=<expression>` in chat once you turn that on | `+ - * / : # ^ ^^ ! % √ ∛ ∜`, `2stack`, `5k`, `sqrt log min max gcd …` |
 | `/calc itemtostack`, `stacktoitem`, `itemtosb`, `sbtoitem` `<n> [x16\|x1]` | stacks and shulker boxes |
 | `/calc craft <item> [amount]`, `craft <item> <depth> <amount>` | crafting plan, counting what you carry; depth 1 (default) lists direct ingredients |
 | `/calc craftinv <item> [depth]` | how many you can make from your inventory, through whole chains (depth 16 by default) |
@@ -18,13 +18,13 @@ written from scratch in Rust. Client side only: it works on any server, and noth
 | `/calc dist [3d] <point> [point]` | distance, heading, distance through the Nether; without `3d` the height is ignored |
 | `/calc rates <items> <seconds>` | farm rates |
 | `/calc storage [speed] <items/h>`, `allaystorage <items/h>` | item sorters |
-| `/calc barter togold <n> <item>`, `toitem <gold> <item>` | piglin bartering, from the loot table of your own game |
+| `/calc barter togold <n> <item>`, `toitem <gold> <item>`, `list` | piglin bartering, from the loot table of your own game |
 | `/calc signaltoitems <container> <0-15>` | items for a comparator signal |
 | `/calc secondstohopperclock <s>`, `secondstorepeater <s>` | redstone timing |
 | `/calc random <max>`, `random <min> <max>` (also CalcMod's `random minmax <min> <max>`) | random number |
 | `/calc custom add <name> [a]*9`, `run`, `list`, `remove`; then `<name>(3)` | your own functions |
 | `/calc set <name> <value>`, `unset <name>` | your own variables |
-| `/calc track <item> [amount]`, `track <item> <depth> <amount>`, `untrack [item]` | goals (up to 16) and what is still missing for them, on the HUD |
+| `/calc track <item> [amount]`, `track <item> <depth> <amount>`, `untrack [item]` | goals (up to 16) and what is still missing for them, on the HUD; `track` alone lists them, each with a cross to stop it |
 | `/calc project save\|load\|delete <name>`, `project list`, `project plan` | keeps goal lists by name; `plan` prints the whole plan |
 | `/calc find <item>`, `stash`, `stash clear` | where you last saw an item in a container |
 | `/calc hud tl\|tr\|bl\|br\|compact\|full` | the corner of the HUD list; `compact` shows only what is missing |
@@ -48,11 +48,12 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 - A real parser for expressions: variables are names, not text replaced inside the expression.
 - `craft` plans whole chains: surplus from one craft is used by the next, what you already carry (shulker boxes and
   bundles included) is subtracted, and it never "makes" iron ingots out of iron blocks.
-- Barter amounts and chances come from the loot table in your own game, read while you play.
+- Barter amounts and chances come from the loot table in your own game, read when a single-player world opens and kept in
+  a file of the mod, so `/calc barter` also works on servers after that.
 - Distance adds the heading and the distance through the Nether.
 - **A tracker on the HUD:** `/calc track piston 5` lists each material as `have/need` with its icon, updates as you
   pick things up (what is already crafted counts too), and tells you when every goal is reached. Several goals share
-  their materials and surplus. It is saved between sessions and hidden by F1.
+  their materials and surplus. It is saved between sessions, hidden by F1, and in a left corner also while the chat is open, whose text it would cover.
 - **Furnace and stonecutter:** plans smelt and cut as well as craft, say how much coal the smelting takes and what
   comes back (empty buckets). Ingredients are never made by going in circles: no unpacking blocks, no cutting stone
   back into cobblestone, no re-dyeing, and no smelting ore blocks or tools.
@@ -61,6 +62,7 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
   tracker adds `(64 stored)` to a missing material.
 - **Keys over items:** in an inventory, a key of your choice plans the hovered item, another tracks one more of it than you
   carry (press again for another). Both start unbound (Options > Controls).
+- A mistyped item gets a suggestion: `/calc craft pistn` answers "Did you mean piston?", and a click fixes the command.
 - In a crafting plan, an underlined missing material opens its own plan on click.
 - English and Polish.
 - An optional key (Options > Controls, unbound by default) that opens the chat with `/calc ` typed.
@@ -68,12 +70,11 @@ Variables: `stack sb dub` (and `stack16 stack1 sb16 sb1 dub16 dub1`), `min h`, `
 Settings (Options > Mods > Calc Is Short For Calculator > Config): the `=` shortcut, whether the history is kept between sessions
 (off: the next session starts empty and nothing more is written; use `/calc history clear` to erase what is saved),
 the HUD tracker, remembering containers, and planning with the furnace and stonecutter.
-Saved data: `horizon-mod-data/calculator/` in the game folder.
+Saved data: `horizon-mod-data/calc_is_short_for_calculator/` in the game folder.
 
 ## With Chat Memory and History
 
-The two mods need nothing from each other. Version 0.3.0 was tried beside it on the same Horizon build; since 0.3.1
-Calculator pins a newer one, and mods in one build must agree on the pin.
+The two mods need nothing from each other.
 [Chat Memory and History](https://github.com/ZiQu-dev/horizon-more-chat-history) keeps 16384 chat lines between
 sessions, so old results stay in the chat (as plain text: it does not keep click actions; `/calc history` keeps
 its own clickable list).
@@ -100,7 +101,7 @@ server. Some servers may disallow helper mods: check a server's rules first.
 
 ## Build
 
-The mod is pinned to `f1bb66f`, a build of [horizon-rust/horizon](https://github.com/horizon-rust/horizon) with a published signed SDK (2026-11-22).
+The mod is pinned to `ee172b7`, the [Horizon](https://github.com/horizon-rust/horizon) Nightly of 2026-12-24, which has a published signed SDK.
 
 ```sh
 cargo horizon-mod build      # fetches the signed SDK of the pin into .horizon/sdk and packages the mod
@@ -113,13 +114,13 @@ text in both languages. `SPEC.md` and `SPEC2.md` describe the modules.
 
 MIT. Idea and command names: CalcMod by js802025 (MIT); no code of it is used. No game data is part of the mod: recipes
 and the barter loot table are read from your own game while you play.
-The icon uses the `calculator-outline` glyph of [Ionicons](https://ionic.io/ionicons) (MIT License).
+The icon (`icon.svg`) was drawn for this mod.
 
 ## Status
 
-0.3.5 is pinned to Horizon `f1bb66f`, which has a published, signed SDK (`sdk-f1bb66f`): `cargo horizon-mod build` makes the package and the launcher compiles it against that SDK.
-`cargo test`: 206 tests against that commit's `horizon-mod-api`; clippy is clean. Tried in game on that build (0.3.4 was only smoke-tested after the rename and the `=` default change; the rest was tried on 0.3.3, same code):
-expressions and `=`, the barter table read from the game, crafting plans (furnace, stonecutter, returned buckets), fuel,
-the HUD tracker with stored counts, projects, remembered containers (chest with a shulker box inside, double chest,
-ender chest, hopper), click-to-copy, the keys over hovered items, and playing as a guest of an unmodded LAN host with
-the Polish texts of the mod. Not tried: running beside other mods that pin another build, dedicated servers.
+Version 0.4.0, for Minecraft 26.4.1 on the signed Horizon Nightly of 2026-12-24 (`ee172b7`).
+
+Tried in the running game, built from the packaged `.hmod`: the calculator, crafting plans, suggestions for misspelled
+items and their click, goals and the HUD list, the `[x]` that drops a goal, container memory (chest, double chest, ender
+chest, hopper), bartering, the two hovered-item keys, the settings page, English and Polish. Also as a guest on a host
+that does not have the mod, with the `=` shortcut off and on. The other commands are covered by unit tests only.

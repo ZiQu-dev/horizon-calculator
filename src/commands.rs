@@ -66,10 +66,9 @@ pub fn usage_line(name: &str) -> String {
         "dist" => "[3d] x y z [x y z]  (2D: x z [x z])",
         "secondstohopperclock" | "secondstorepeater" => "<seconds>",
         "signaltoitems" => "<container> <signal>",
-        "barter" => "togold <amount> <item> | toitem <gold> <item>",
-        "craft" => "<item> [amount] | <item> <depth> <amount>",
+        "barter" => "togold <amount> <item> | toitem <gold> <item> | list",
+        "craft" | "track" => "<item> [amount] | <item> <depth> <amount>",
         "craftinv" => "<item> [depth]",
-        "track" => "<item> [amount] | <item> <depth> <amount>",
         "count" | "find" => "<item>",
         "untrack" => "[item]",
         "project" => "save <name> | load <name> | delete <name> | list | plan",
@@ -149,6 +148,58 @@ pub fn item_id(word: &str) -> String {
     } else {
         format!("minecraft:{word}")
     }
+}
+
+/// How many single-letter changes (a swap of neighbours counts as one) turn `a` into `b`.
+fn typos(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let change = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = change.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(best);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+/// The name nearest to a mistyped `word`, if one is near enough to be what was meant.
+pub fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let word: String = word.to_lowercase().chars().take(64).collect();
+    let allowed = (word.chars().count() / 3).min(3);
+    names
+        .into_iter()
+        .map(|name| (typos(&word, name), name))
+        .filter(|(distance, _)| *distance <= allowed)
+        .min()
+        .map(|(_, name)| name)
+}
+
+/// The full id of the item `word` names, or an error that offers the one probably meant.
+pub fn known_item(world: &dyn World, word: &str) -> Result<String, CalcError> {
+    let id = item_id(word);
+    if world.is_item(&id) {
+        return Ok(id);
+    }
+    let (book, carried) = (world.recipe_book(), world.inventory(true));
+    let names = book
+        .items()
+        .chain(carried.keys().map(String::as_str))
+        .map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
+    let typed = id.strip_prefix("minecraft:").unwrap_or(&id);
+    Err(match closest(typed, names) {
+        Some(near) => CalcError {
+            key: "unknown_item_near",
+            args: vec![word.to_owned(), near.to_owned()],
+        },
+        None => CalcError::with("unknown_item", word),
+    })
 }
 
 /// A result as the clipboard gets it: no thousands separators, so it pastes into an
@@ -305,7 +356,7 @@ pub fn craft_arguments(
         _ => return Err(usage(name)),
     };
     Ok(track::Goal {
-        item: item_id(item),
+        item: known_item(world, item)?,
         amount,
         depth: depth.clamp(1, 16) as u32,
     })
@@ -408,6 +459,7 @@ pub fn run(world: &dyn World, name: &str, rest: &str, args: &[&str]) -> Reply {
             ["toitem", gold, item] => {
                 barter::to_items(&world.barter_table(), eval(gold)?, gold, item)
             }
+            ["list"] => barter::list(&world.barter_table()),
             _ => Err(usage(name)),
         },
         "craft" => {
@@ -431,7 +483,7 @@ pub fn run(world: &dyn World, name: &str, rest: &str, args: &[&str]) -> Reply {
                 [item, depth] => (item, count(eval(depth)?)?.clamp(1, 16) as u32),
                 _ => return Err(usage(name)),
             };
-            let item = item_id(item);
+            let item = known_item(world, item)?;
             let book = world.recipe_book();
             if !book.has(&item) {
                 return Err(CalcError::with("no_recipe", item));
@@ -441,7 +493,7 @@ pub fn run(world: &dyn World, name: &str, rest: &str, args: &[&str]) -> Reply {
         }
         "count" => match args {
             [item] => {
-                let item = item_id(item);
+                let item = known_item(world, item)?;
                 tools::carried(
                     &item,
                     &world.inventory(false),
@@ -548,7 +600,8 @@ mod tests {
             64
         }
         fn is_item(&self, item: &str) -> bool {
-            ["minecraft:coal", "minecraft:dirt"].contains(&item)
+            let names = ["coal", "dirt", "stick", "torch"];
+            names.iter().any(|name| item == item_id(name))
         }
         fn burn_time(&self, item: &str) -> Option<u32> {
             (item == "minecraft:coal").then_some(1600)
@@ -664,6 +717,32 @@ mod tests {
                 .any(|l| l.key == "craft_ready")
         );
         assert_eq!(ask("craft torch 1 2 3").unwrap_err().key, "usage");
+    }
+
+    #[test]
+    fn a_mistyped_item_is_told_apart_from_one_that_cannot_be_made() {
+        let error = |line: &str| ask(line).unwrap_err();
+        for command in ["craft", "craftinv", "count"] {
+            let near = error(&format!("{command} Troch"));
+            assert_eq!(near.key, "unknown_item_near", "{command}");
+            assert_eq!(near.args, ["Troch", "torch"]);
+        }
+        assert_eq!(error("craft netherite").key, "unknown_item");
+        assert_eq!(error("craft create:troch").key, "unknown_item");
+        // Too short to guess from, and a real item without a recipe.
+        assert_eq!(error("craft xy").key, "unknown_item");
+        assert_eq!(error("craft dirt").key, "no_recipe");
+    }
+
+    #[test]
+    fn the_nearest_name_wins_and_far_ones_are_not_offered() {
+        let names = ["iron_ingot", "iron_nugget", "diamond", "gold_ingot"];
+        let near = |word| closest(word, names);
+        assert_eq!(near("iron_ignot"), Some("iron_ingot"));
+        assert_eq!(near("diamonds"), Some("diamond"));
+        assert_eq!(near("Dimond"), Some("diamond"));
+        assert_eq!(near("emerald"), None);
+        assert_eq!(near(""), None);
     }
 
     #[test]
@@ -869,7 +948,9 @@ mod tests {
             // Errors.
             "itemtostack 1.5",
             "nether 1 2 3 4",
+            "craft dirt",
             "craft nothing",
+            "craft troch",
             "craft torch 0",
             "craft torch 2000000",
             "beacon 9",
@@ -877,6 +958,8 @@ mod tests {
             "signaltoitems pot 1",
             "signaltoitems chest 99",
             "barter togold 1 dirt",
+            "barter togold 1 gravle",
+            "barter list",
             "circle 5000",
             "random 9 1",
             "rates 1 0",
@@ -982,12 +1065,18 @@ mod tests {
         );
         let answers = extra
             .iter()
-            .map(|line| (format!("calc_is_short_for_calculator.msg.{}", line.key), line.args.len()))
-            .chain(
-                errors
-                    .iter()
-                    .map(|error| (format!("calc_is_short_for_calculator.error.{}", error.key), error.args.len())),
-            );
+            .map(|line| {
+                (
+                    format!("calc_is_short_for_calculator.msg.{}", line.key),
+                    line.args.len(),
+                )
+            })
+            .chain(errors.iter().map(|error| {
+                (
+                    format!("calc_is_short_for_calculator.error.{}", error.key),
+                    error.args.len(),
+                )
+            }));
         for (key, args) in answers {
             for file in files {
                 let text = translation(file, &key).unwrap_or_else(|| panic!("no text for {key}"));

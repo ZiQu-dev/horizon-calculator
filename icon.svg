@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Glyph: Ionicons "calculator-outline" 7.4.0 (https://ionic.io/ionicons), MIT License, (c) 2015-present Ionic. -->
-  <rect width="512" height="512" rx="96" fill="#09090b"/>
-  <g transform="translate(76 76) scale(0.7031)" fill="#a78bfa"><rect x="112" y="48" width="288" height="416" rx="32" ry="32" fill="none" stroke="#a78bfa" stroke-linecap="round" stroke-linejoin="round" stroke-width="32"/><path fill="none" stroke="#a78bfa" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" d="M160.01 112H352v64H160.01z"/><circle cx="168" cy="248" r="24"/><circle cx="256" cy="248" r="24"/><circle cx="344" cy="248" r="24"/><circle cx="168" cy="328" r="24"/><circle cx="256" cy="328" r="24"/><circle cx="168" cy="408" r="24"/><circle cx="256" cy="408" r="24"/><rect x="320" y="304" width="48" height="128" rx="24" ry="24"/></g>
+<!-- A short calculator that reads "calc": drawn for this mod, MIT like the rest of it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<rect width="512" height="512" rx="96" fill="#a78bfa"/>
+<rect x="40" y="94" width="432" height="324" rx="56" fill="#09090b"/>
+<rect x="68" y="122" width="376" height="192" rx="28" fill="#ede9fe"/>
+<path fill="#09090b" d="M112.0 182.0h48v24h-48zM88.0 206.0h24v24h-24zM88.0 230.0h24v24h-24zM88.0 254.0h24v24h-24zM112.0 278.0h48v24h-48zM208.0 182.0h48v24h-48zM256.0 206.0h24v24h-24zM208.0 230.0h72v24h-72zM184.0 254.0h24v24h-24zM256.0 254.0h24v24h-24zM208.0 278.0h72v24h-72zM304.0 134.0h24v24h-24zM304.0 158.0h24v24h-24zM304.0 182.0h24v24h-24zM304.0 206.0h24v24h-24zM304.0 230.0h24v24h-24zM304.0 254.0h24v24h-24zM304.0 278.0h24v24h-24zM376.0 182.0h48v24h-48zM352.0 206.0h24v24h-24zM352.0 230.0h24v24h-24zM352.0 254.0h24v24h-24zM376.0 278.0h48v24h-48z"/>
+<circle cx="94" cy="364" r="26" fill="#a78bfa"/><circle cx="170" cy="364" r="26" fill="#a78bfa"/><circle cx="246" cy="364" r="26" fill="#a78bfa"/><rect x="296" y="338" width="148" height="52" rx="26" fill="#ffffff"/>
+<path fill="#09090b" d="M348.0 351h44v9h-44zM348.0 368h44v9h-44z"/>
 </svg>

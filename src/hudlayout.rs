@@ -63,6 +63,11 @@ impl Layout {
         true
     }
 
+    /// Whether the open chat covers this corner: its lines run up the left side of the screen.
+    pub fn under_chat(&self) -> bool {
+        matches!(self.corner, Corner::TopLeft | Corner::BottomLeft)
+    }
+
     /// Top-left of the panel in GUI pixels, for a screen of `screen` size and a panel of `panel` size.
     /// Never negative; non-finite input gives `[4, 4]`.
     pub fn origin(&self, screen: [f32; 2], panel: [f32; 2]) -> [f32; 2] {

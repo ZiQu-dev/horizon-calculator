@@ -26,8 +26,8 @@ use mod_api::{
     CommandEvent, ConfigFileError, ConfigPath, EquipmentSlot, Flow, GuiLayer, GuiLayerDrawEvent,
     GuiLayerPlacement, Hooks, Identifier, InteractionKey, InteractionKeyMappingTriggeredEvent,
     ItemKey, ItemStack, KeyRegistration, PackType, RecipeRule, RegisterClientCommandsEvent,
-    RegisterGuiLayersEvent, Registrar, RegistrationContext, ScreenKeyPressedPreEvent, SettingSpec,
-    Tag, Text, TextHover,
+    RegisterGuiLayersEvent, Registrar, RegistrationContext, ScreenKeyPressedPreEvent, ServerHost,
+    ServerStartedEvent, SettingSpec, Tag, Text, TextHover,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -38,6 +38,7 @@ const STORE_FILE: &str = "store.txt";
 const HISTORY_FILE: &str = "history.txt";
 const GOAL_FILE: &str = "track.txt";
 const HUD_FILE: &str = "hud.txt";
+const BARTER_FILE: &str = "barter.txt";
 /// Most goals the HUD names one by one.
 const HUD_GOALS: usize = 4;
 const HUD_LAYER: &str = "calc_is_short_for_calculator:tracker";
@@ -60,6 +61,10 @@ struct State {
     layout: hudlayout::Layout,
     tracker: Tracker,
     memory: memory::Memory,
+    /// The piglin barter table, as the last single-player world had it.
+    barter: Vec<barter::Barter>,
+    /// It was just read from a world and is not saved yet.
+    barter_unsaved: bool,
     /// Keys pressed over an item, acted on at the next tick (the hook can only read).
     hovered: Vec<(Hover, String)>,
 }
@@ -127,6 +132,11 @@ impl State {
             }
             self.projects = track::Projects::parse(&goals);
             self.layout = hudlayout::Layout::parse(&layout);
+            // A world that opened first has already given its own.
+            if self.barter.is_empty() {
+                let saved = read_text(host, BARTER_FILE).unwrap_or_default();
+                self.barter = barter::parse(&saved);
+            }
             self.loaded = true;
         }
     }
@@ -283,6 +293,25 @@ fn show(host: &mut dyn ClientHost, reply: Reply) {
     }
 }
 
+/// An error about a command `line`; a name it offers instead puts the corrected line in the
+/// chat box on click.
+fn refuse(host: &mut dyn ClientHost, error: CalcError, line: &str) {
+    let [typed, near] = error.args.as_slice() else {
+        return show(host, Err(error));
+    };
+    let fixed = format!("/calc {}", line.replacen(typed.as_str(), near, 1));
+    let link = hoverable(
+        styled(Text::literal(near.as_str()), "aqua"),
+        TextClick::SuggestCommand(fixed),
+        "hover.use",
+    );
+    let args = vec![Text::literal(typed.as_str()), link];
+    say(
+        host,
+        styled(tr(&format!("error.{}", error.key), args), "red"),
+    );
+}
+
 // ---- crafting --------------------------------------------------------------------------
 
 /// How the game lists an ingredient's items: its own order, else by name.
@@ -420,9 +449,9 @@ fn tag_to_u32(tag: &Tag) -> Option<u32> {
     }
 }
 
-/// The entries of the piglin barter loot table as the player's own game has it (data packs
-/// of content mods included). Entries of other kinds than items are left out.
-fn barter_drops(host: &dyn ClientHost) -> Vec<barter::Drop> {
+/// The entries of the piglin barter loot table in the opened world (its data packs included).
+/// Only the server side has loot tables. Entries of other kinds than items are left out.
+fn barter_drops(host: &dyn ServerHost) -> Vec<barter::Drop> {
     let Some(table) = Identifier::parse("minecraft:loot_table/gameplay/piglin_bartering.json")
         .ok()
         .and_then(|id| host.resource(PackType::ServerData, &id))
@@ -518,7 +547,7 @@ impl commands::World for Game<'_> {
         u32::try_from(ticks).ok()
     }
     fn barter_table(&self) -> Vec<barter::Barter> {
-        barter::table(barter_drops(self.host))
+        self.state.barter.clone()
     }
     fn seed(&self) -> u64 {
         std::time::SystemTime::now()
@@ -684,7 +713,35 @@ impl State {
         Ok(())
     }
 
+    /// The tracked goals in the chat, each with a cross that stops it.
+    fn list_goals(&self, host: &mut dyn ClientHost) -> Result<(), CalcError> {
+        if self.projects.active.is_empty() {
+            return Err(CalcError::new("no_goals"));
+        }
+        say(host, tr("ui.goals_header", Vec::new()));
+        for goal in &self.projects.active {
+            let cross = hoverable(
+                styled(Text::literal("[x]"), "red"),
+                TextClick::RunCommand(format!("/calc untrack {}", goal.item)),
+                "hover.untrack",
+            );
+            let name = styled(Text::literal(item_name(&*host, &goal.item)), "yellow");
+            let line = styled(Text::literal("  "), "white")
+                .append(cross)
+                .append(styled(
+                    Text::literal(format!(" {} x ", goal.amount)),
+                    "white",
+                ))
+                .append(name);
+            say(host, line);
+        }
+        Ok(())
+    }
+
     fn track(&mut self, host: &mut dyn ClientHost, args: &[&str]) -> Result<(), CalcError> {
+        if args.is_empty() {
+            return self.list_goals(host);
+        }
         let world = Game {
             host: &*host,
             state: self,
@@ -809,7 +866,12 @@ impl State {
         if !self.memory.open(&*host) {
             return Err(CalcError::new("no_stash"));
         }
-        let lines = self.memory.find(&*host, &commands::item_id(item));
+        let world = Game {
+            host: &*host,
+            state: self,
+        };
+        let item = commands::known_item(&world, item)?;
+        let lines = self.memory.find(&*host, &item);
         show(host, Ok(lines));
         Ok(())
     }
@@ -913,12 +975,15 @@ impl Mod {
                     state: &state,
                 };
                 let reply = commands::run(&world, first, rest, &parts[1..]);
-                return show(host, reply);
+                return match reply {
+                    Err(error) => refuse(host, error, line),
+                    reply => show(host, reply),
+                };
             }
             _ => return calculate(host, &mut state, line),
         };
         if let Err(error) = outcome {
-            show(host, Err(error));
+            refuse(host, error, line);
         }
     }
 }
@@ -1061,7 +1126,14 @@ fn help(host: &mut dyn ClientHost, topic: &str) {
         say(host, tr(&format!("help.{topic}"), Vec::new()));
         return;
     }
-    say(host, styled(tr("help.intro", Vec::new()), "gold"));
+    // Only offer `=2*sb` while it is kept from the server: with the setting off it is chat.
+    let equals = host.setting_bool("equals_shortcut").unwrap_or(false);
+    let intro = if equals {
+        "help.intro_equals"
+    } else {
+        "help.intro"
+    };
+    say(host, styled(tr(intro, Vec::new()), "gold"));
     for topic in HELP_TOPICS {
         let link = hoverable(
             styled(Text::literal(format!("  /calc help {topic}")), "aqua"),
@@ -1124,6 +1196,7 @@ impl Hooks for Mod {
                 "craft"
                     | "craftinv"
                     | "track"
+                    | "untrack"
                     | "count"
                     | "find"
                     | "project"
@@ -1136,6 +1209,7 @@ impl Hooks for Mod {
         }
         add("calc count <item:item>".to_owned());
         add("calc find <item:item>".to_owned());
+        add("calc untrack <item:item>".to_owned());
         for sub in ["save", "load", "delete"] {
             add(format!("calc project {sub} <name:word>"));
         }
@@ -1152,6 +1226,7 @@ impl Hooks for Mod {
         for mode in ["togold", "toitem"] {
             add(format!("calc barter {mode} <arguments:text>"));
         }
+        add("calc barter list".to_owned());
         for sub in ["add", "run", "remove"] {
             add(format!("calc custom {sub} <arguments:text>"));
         }
@@ -1199,12 +1274,27 @@ impl Hooks for Mod {
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.load(&*host);
+        if std::mem::take(&mut state.barter_unsaved) {
+            // Only needed on servers later; without the file this session still has it.
+            let _ = write_text(&*host, BARTER_FILE, &barter::serialize(&state.barter));
+        }
         state.act_on_hovered(host);
         state.memory.tick(&*host);
         state.tracker.ticks = state.tracker.ticks.wrapping_add(1);
         if !state.projects.active.is_empty() && state.tracker.ticks.is_multiple_of(TRACK_EVERY) {
             state.follow(host);
         }
+    }
+
+    /// The player's own world opened: its loot tables are readable here, and only here.
+    fn server_started(&self, host: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
+        let table = barter::table(barter_drops(&*host));
+        if table.is_empty() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.barter_unsaved = state.barter != table;
+        state.barter = table;
     }
 
     /// Notes which container the player is opening: the menu that follows has no position.
@@ -1272,6 +1362,10 @@ impl Hooks for Mod {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let rows = &state.tracker.rows;
         if rows.is_empty() {
+            return;
+        }
+        let chatting = || host.current_screen().is_some_and(|s| s.id == "chat");
+        if state.layout.under_chat() && chatting() {
             return;
         }
         const ROW: f32 = 12.0;

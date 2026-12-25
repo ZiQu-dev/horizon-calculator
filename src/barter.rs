@@ -1,6 +1,7 @@
 //! Piglin bartering with gold ingots: the answers, worked out from the barter loot table.
-//! The table itself is the game's data: the mod reads it from the player's own game files at
-//! runtime (`lib.rs`) and none of it is part of the mod.
+//! The table itself is the game's data and none of it is part of the mod: `lib.rs` reads it
+//! from the player's own game when a single-player world opens, and keeps it in a file of the
+//! mod for servers, which tell a client nothing about loot.
 
 use crate::types::*;
 
@@ -19,7 +20,7 @@ pub struct Drop {
 }
 
 /// One barter under the name the player types.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Barter {
     pub name: String,
     pub id: String,
@@ -64,6 +65,34 @@ pub fn table(drops: Vec<Drop>) -> Vec<Barter> {
         .collect()
 }
 
+/// The saved form, one barter per line: `name id weight min max`.
+pub fn serialize(table: &[Barter]) -> String {
+    table
+        .iter()
+        .map(|b| format!("{} {} {} {} {}\n", b.name, b.id, b.weight, b.min, b.max))
+        .collect()
+}
+
+/// The good lines of a saved table.
+pub fn parse(text: &str) -> Vec<Barter> {
+    text.lines()
+        .filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let [name, id, weight, min, max] = words.as_slice() else {
+                return None;
+            };
+            let barter = Barter {
+                name: (*name).to_owned(),
+                id: (*id).to_owned(),
+                weight: weight.parse().ok()?,
+                min: min.parse().ok()?,
+                max: max.parse().ok()?,
+            };
+            (barter.weight > 0 && barter.max > 0 && barter.min <= barter.max).then_some(barter)
+        })
+        .collect()
+}
+
 pub fn find<'a>(table: &'a [Barter], name: &str) -> Option<&'a Barter> {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
     table.iter().find(|barter| barter.name == name)
@@ -74,7 +103,16 @@ fn look_up<'a>(table: &'a [Barter], name: &str) -> Result<(&'a Barter, f64, f64)
     if table.is_empty() {
         return Err(CalcError::new("no_barter_table"));
     }
-    let barter = find(table, name).ok_or_else(|| CalcError::with("unknown_barter", name))?;
+    let barter = find(table, name).ok_or_else(|| {
+        let names = table.iter().map(|barter| barter.name.as_str());
+        match crate::commands::closest(name, names) {
+            Some(near) => CalcError {
+                key: "unknown_barter_near",
+                args: vec![name.to_owned(), near.to_owned()],
+            },
+            None => CalcError::with("unknown_barter", name),
+        }
+    })?;
     let total: f64 = table.iter().map(|entry| f64::from(entry.weight)).sum();
     let average = (f64::from(barter.min) + f64::from(barter.max)) / 2.0;
     Ok((barter, f64::from(barter.weight) / total, average))
@@ -108,6 +146,34 @@ pub fn to_items(table: &[Barter], gold: f64, input: &str, name: &str) -> Reply {
         ),
         Line::new("barter_chance", vec![Arg::Value(num(percent))]),
     ])
+}
+
+/// Everything piglins give, likeliest first, under the names the other barter commands take.
+pub fn list(table: &[Barter]) -> Reply {
+    if table.is_empty() {
+        return Err(CalcError::new("no_barter_table"));
+    }
+    let total: f64 = table.iter().map(|entry| f64::from(entry.weight)).sum();
+    let mut entries: Vec<&Barter> = table.iter().collect();
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.weight));
+    let mut lines = vec![Line::new("barter_header", Vec::new())];
+    lines.extend(entries.into_iter().map(|entry| {
+        let percent = (f64::from(entry.weight) / total * 10_000.0).round() / 100.0;
+        let amount = if entry.min == entry.max {
+            entry.min.to_string()
+        } else {
+            format!("{}-{}", entry.min, entry.max)
+        };
+        Line::new(
+            "barter_row",
+            vec![
+                Arg::Input(entry.name.clone()),
+                Arg::Value(num(percent)),
+                Arg::Input(amount),
+            ],
+        )
+    }));
+    Ok(lines)
 }
 
 /// Gold ingots needed, on average, for `amount` items of this barter.
@@ -204,6 +270,29 @@ mod tests {
         water.potion = Some("minecraft:water".to_owned());
         let reply = to_gold(&table(vec![water]), 1.0, "1", "water_bottle").unwrap();
         assert_eq!(reply[0].args[1], Arg::Input("water_bottle".to_owned()));
+    }
+
+    #[test]
+    fn a_saved_table_comes_back_without_its_broken_lines() {
+        let table = made_up();
+        let mut text = serialize(&table);
+        text.push_str("gravel minecraft:gravel 0 1 1\nhalf a line\nx y 1 9 2\n");
+        assert_eq!(parse(&text), table);
+    }
+
+    #[test]
+    fn the_list_puts_the_likeliest_first() {
+        let table = table(vec![drop("rare", 1, 1, 1), drop("common", 3, 2, 4)]);
+        let lines = list(&table).unwrap();
+        let row = |name: &str, percent: &str, amount: &str| {
+            vec![
+                Arg::Input(name.into()),
+                Arg::Value(percent.into()),
+                Arg::Input(amount.into()),
+            ]
+        };
+        assert_eq!(lines[1].args, row("common", "75", "2-4"));
+        assert_eq!(lines[2].args, row("rare", "25", "1"));
     }
 
     #[test]

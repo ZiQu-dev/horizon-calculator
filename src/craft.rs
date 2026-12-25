@@ -103,6 +103,16 @@ impl Book {
         self
     }
 
+    /// Every item a recipe makes or takes, some more than once.
+    pub fn items(&self) -> impl Iterator<Item = &str> {
+        self.recipes.iter().flat_map(|recipe| {
+            let taken = recipe.slots.iter().flatten();
+            std::iter::once(&recipe.output)
+                .chain(taken)
+                .map(String::as_str)
+        })
+    }
+
     /// Items handed back when one of the key is used up by a recipe.
     pub fn with_remainders(mut self, remainders: HashMap<String, String>) -> Book {
         for (item, back) in remainders {
